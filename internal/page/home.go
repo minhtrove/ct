@@ -249,6 +249,24 @@ func Dashboard(f *fiber.Ctx) error {
 		}
 	}
 
+	// Calculate this month's income and expenses
+	now := time.Now()
+	startOfMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	endOfMonth := startOfMonth.AddDate(0, 1, -1)
+
+	var monthIncome, monthExpense float64
+	db.QueryRow(`
+		SELECT COALESCE(SUM(amount), 0) FROM transactions 
+		WHERE company_id = ? AND status = 'approved' AND type = 'income' 
+		AND transaction_date >= ? AND transaction_date <= ?
+	`, user.CompanyID, startOfMonth, endOfMonth).Scan(&monthIncome)
+
+	db.QueryRow(`
+		SELECT COALESCE(SUM(amount), 0) FROM transactions 
+		WHERE company_id = ? AND status = 'approved' AND type = 'expense' 
+		AND transaction_date >= ? AND transaction_date <= ?
+	`, user.CompanyID, startOfMonth, endOfMonth).Scan(&monthExpense)
+
 	// Convert map to sorted slice (last 6 months)
 	var monthlyChartData []view.MonthlyChartPoint
 	for i := 5; i >= 0; i-- {
@@ -266,8 +284,8 @@ func Dashboard(f *fiber.Ctx) error {
 	data := view.DashboardData{
 		User:             user,
 		TotalBalance:     totalBalance,
-		MonthIncome:      0, // TODO: Calculate from transactions
-		MonthExpense:     0, // TODO: Calculate from transactions
+		MonthIncome:      monthIncome,
+		MonthExpense:     monthExpense,
 		PendingCount:     pendingCount,
 		Accounts:         accounts,
 		BudgetSummaries:  budgetSummaries,
