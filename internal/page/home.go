@@ -2,42 +2,85 @@
 package page
 
 import (
+	"database/sql"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
-	"go.mongodb.org/mongo-driver/bson/primitive"
 
 	"github.com/minhtranin/ct/internal/handler"
 	"github.com/minhtranin/ct/internal/models"
 	"github.com/minhtranin/ct/internal/render"
 	view "github.com/minhtranin/ct/internal/view/components"
 	"github.com/minhtranin/ct/internal/view/layouts"
-	"go.mongodb.org/mongo-driver/bson"
 )
 
 // getUser fetches user from session and database, returns user and role
 func getUser(f *fiber.Ctx) (*models.User, error) {
-	userID, err := handler.GetSession(f)
+	userIDStr, err := handler.GetSession(f)
 	if err != nil {
 		return nil, err
 	}
 
 	db := handler.GetDB()
-	usersCollection := db.Database("ct").Collection("users")
 
 	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(f.Context(), bson.M{"_id": objectID}).Decode(&user)
+	var emailVerified int
+	var companyID, avatarFileID sql.NullInt64
+	var verifyExpiresAt, lastEmailSentAt, resetExpiresAt, lastLoginAt sql.NullTime
+
+	err = db.QueryRow(`
+		SELECT id, email, password_hash, name, role, company_id, avatar_file_id,
+			   email_verified, verify_token, verify_expires_at, last_email_sent_at,
+			   reset_token, reset_expires_at, last_login_at, created_at, updated_at
+		FROM users WHERE id = ?
+	`, userIDStr).Scan(
+		&user.ID, &user.Email, &user.PasswordHash, &user.Name, &user.Role, &companyID, &avatarFileID,
+		&emailVerified, &user.VerifyToken, &verifyExpiresAt, &lastEmailSentAt,
+		&user.ResetToken, &resetExpiresAt, &lastLoginAt, &user.CreatedAt, &user.UpdatedAt,
+	)
 	if err != nil {
 		return nil, err
 	}
 
+	user.EmailVerified = emailVerified == 1
+	if companyID.Valid {
+		user.CompanyID = companyID.Int64
+	}
+	if avatarFileID.Valid {
+		user.AvatarFileID = avatarFileID.Int64
+	}
+	if verifyExpiresAt.Valid {
+		user.VerifyExpiresAt = verifyExpiresAt.Time
+	}
+	if lastEmailSentAt.Valid {
+		user.LastEmailSentAt = lastEmailSentAt.Time
+	}
+	if resetExpiresAt.Valid {
+		user.ResetExpiresAt = resetExpiresAt.Time
+	}
+	if lastLoginAt.Valid {
+		user.LastLoginAt = lastLoginAt.Time
+	}
+
 	// Set default role if empty
 	if user.Role == "" {
-		user.Role = "employee"
+		user.Role = "dev"
 	}
 
 	return &user, nil
+}
+
+// getUnreadNotificationCount returns the number of unread notifications for a user
+func getUnreadNotificationCount(userID int64) int {
+	notificationService := handler.GetNotificationService()
+	if notificationService == nil {
+		return 0
+	}
+	count, err := notificationService.GetUnreadCount(userID)
+	if err != nil {
+		return 0
+	}
+	return count
 }
 
 // isHTMXRequest checks if the request is an HTMX request
@@ -94,12 +137,19 @@ func Dashboard(f *fiber.Ctx) error {
 
 	// Fetch accounts for the company
 	var accounts []models.Account
-	accountsCursor, _ := db.Database("ct").Collection("accounts").Find(f.Context(), bson.M{
-		"company_id": user.CompanyID,
-		"is_active":  true,
-	})
-	if accountsCursor != nil {
-		accountsCursor.All(f.Context(), &accounts)
+	rows, err := db.Query(`
+		SELECT id, name, type, balance, currency, description, account_number, company_id, is_active, created_at, updated_at
+		FROM accounts WHERE company_id = ? AND is_active = 1
+	`, user.CompanyID)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var acc models.Account
+			var isActive int
+			rows.Scan(&acc.ID, &acc.Name, &acc.Type, &acc.Balance, &acc.Currency, &acc.Description, &acc.AccountNumber, &acc.CompanyID, &isActive, &acc.CreatedAt, &acc.UpdatedAt)
+			acc.IsActive = isActive == 1
+			accounts = append(accounts, acc)
+		}
 	}
 
 	// Calculate total balance
@@ -109,19 +159,24 @@ func Dashboard(f *fiber.Ctx) error {
 	}
 
 	// Count pending approvals
-	pendingCount, _ := db.Database("ct").Collection("transactions").CountDocuments(f.Context(), bson.M{
-		"company_id": user.CompanyID,
-		"status":     "pending",
-	})
+	var pendingCount int
+	db.QueryRow(`SELECT COUNT(*) FROM transactions WHERE company_id = ? AND status = 'pending'`, user.CompanyID).Scan(&pendingCount)
 
 	// Fetch budgets for the company
 	var budgets []models.Budget
-	budgetsCursor, _ := db.Database("ct").Collection("budgets").Find(f.Context(), bson.M{
-		"company_id": user.CompanyID,
-		"is_active":  true,
-	})
-	if budgetsCursor != nil {
-		budgetsCursor.All(f.Context(), &budgets)
+	budgetRows, err := db.Query(`
+		SELECT id, category_id, name, amount, spent, currency, period, start_date, end_date, company_id, is_active, created_at, updated_at
+		FROM budgets WHERE company_id = ? AND is_active = 1
+	`, user.CompanyID)
+	if err == nil {
+		defer budgetRows.Close()
+		for budgetRows.Next() {
+			var b models.Budget
+			var isActive int
+			budgetRows.Scan(&b.ID, &b.CategoryID, &b.Name, &b.Amount, &b.Spent, &b.Currency, &b.Period, &b.StartDate, &b.EndDate, &b.CompanyID, &isActive, &b.CreatedAt, &b.UpdatedAt)
+			b.IsActive = isActive == 1
+			budgets = append(budgets, b)
+		}
 	}
 
 	// Build budget summaries (for now, show budget amount as limit, 0 spent)
@@ -143,13 +198,41 @@ func Dashboard(f *fiber.Ctx) error {
 	// Fetch approved transactions for last 6 months for chart
 	sixMonthsAgo := time.Now().AddDate(0, -6, 0)
 	var transactions []models.Transaction
-	txnCursor, _ := db.Database("ct").Collection("transactions").Find(f.Context(), bson.M{
-		"company_id":       user.CompanyID,
-		"status":           models.TransactionStatusApproved,
-		"transaction_date": bson.M{"$gte": sixMonthsAgo},
-	})
-	if txnCursor != nil {
-		txnCursor.All(f.Context(), &transactions)
+	txnRows, err := db.Query(`
+		SELECT id, type, amount, currency, description, from_account_id, to_account_id, category_id,
+			   status, created_by_id, created_by_name, approved_by_id, rejection_reason, company_id,
+			   transaction_date, approved_at, created_at, updated_at
+		FROM transactions 
+		WHERE company_id = ? AND status = 'approved' AND transaction_date >= ?
+	`, user.CompanyID, sixMonthsAgo)
+	if err == nil {
+		defer txnRows.Close()
+		for txnRows.Next() {
+			var txn models.Transaction
+			var fromAccID, toAccID, catID, approvedByID sql.NullInt64
+			var approvedAt sql.NullTime
+			txnRows.Scan(
+				&txn.ID, &txn.Type, &txn.Amount, &txn.Currency, &txn.Description, &fromAccID, &toAccID, &catID,
+				&txn.Status, &txn.CreatedByID, &txn.CreatedByName, &approvedByID, &txn.RejectionReason, &txn.CompanyID,
+				&txn.TransactionDate, &approvedAt, &txn.CreatedAt, &txn.UpdatedAt,
+			)
+			if fromAccID.Valid {
+				txn.FromAccountID = fromAccID.Int64
+			}
+			if toAccID.Valid {
+				txn.ToAccountID = toAccID.Int64
+			}
+			if catID.Valid {
+				txn.CategoryID = catID.Int64
+			}
+			if approvedByID.Valid {
+				txn.ApprovedByID = approvedByID.Int64
+			}
+			if approvedAt.Valid {
+				txn.ApprovedAt = approvedAt.Time
+			}
+			transactions = append(transactions, txn)
+		}
 	}
 
 	// Build monthly chart data
@@ -185,7 +268,7 @@ func Dashboard(f *fiber.Ctx) error {
 		TotalBalance:     totalBalance,
 		MonthIncome:      0, // TODO: Calculate from transactions
 		MonthExpense:     0, // TODO: Calculate from transactions
-		PendingCount:     int(pendingCount),
+		PendingCount:     pendingCount,
 		Accounts:         accounts,
 		BudgetSummaries:  budgetSummaries,
 		MonthlyChartData: monthlyChartData,
@@ -202,9 +285,12 @@ func Dashboard(f *fiber.Ctx) error {
 		collapsed = true
 	}
 
+	// Get unread notification count
+	unreadCount := getUnreadNotificationCount(user.ID)
+
 	return render.HTML(
 		f,
-		layouts.Dashboard("Dashboard", view.DashboardPage(data), collapsed, user.Email, user.Role, f.Path()),
+		layouts.Dashboard("Dashboard", view.DashboardPage(data), collapsed, user.Email, user.Role, f.Path(), unreadCount),
 	)
 }
 
@@ -235,12 +321,25 @@ func VerifyEmailPage(f *fiber.Ctx) error {
 
 	// Fetch user from database
 	db := handler.GetDB()
-	usersCollection := db.Database("ct").Collection("users")
 
 	var user models.User
-	err := usersCollection.FindOne(f.Context(), bson.M{"email": email}).Decode(&user)
+	var emailVerified int
+	var verifyExpiresAt, lastEmailSentAt sql.NullTime
+
+	err := db.QueryRow(`
+		SELECT id, email, email_verified, verify_token, verify_expires_at, last_email_sent_at
+		FROM users WHERE email = ?
+	`, email).Scan(&user.ID, &user.Email, &emailVerified, &user.VerifyToken, &verifyExpiresAt, &lastEmailSentAt)
 	if err != nil {
 		return f.Redirect("/signup")
+	}
+
+	user.EmailVerified = emailVerified == 1
+	if verifyExpiresAt.Valid {
+		user.VerifyExpiresAt = verifyExpiresAt.Time
+	}
+	if lastEmailSentAt.Valid {
+		user.LastEmailSentAt = lastEmailSentAt.Time
 	}
 
 	// If already verified, redirect to dashboard
@@ -263,11 +362,7 @@ func VerifyEmailPage(f *fiber.Ctx) error {
 		handler.SendVerificationEmail(email, user.VerifyToken)
 
 		// Update LastEmailSentAt
-		usersCollection.UpdateOne(f.Context(), bson.M{"_id": user.ID}, bson.M{
-			"$set": bson.M{
-				"last_email_sent_at": time.Now(),
-			},
-		})
+		db.Exec(`UPDATE users SET last_email_sent_at = ? WHERE id = ?`, time.Now(), user.ID)
 	}
 
 	// Render page with LastEmailSentAt
@@ -290,8 +385,11 @@ func AccessDenied(f *fiber.Ctx) error {
 		collapsed = true
 	}
 
+	// Get unread notification count
+	unreadCount := getUnreadNotificationCount(user.ID)
+
 	return render.HTML(
 		f,
-		layouts.Dashboard("Access Denied", view.AccessDeniedPage(), collapsed, user.Email, user.Role, f.Path()),
+		layouts.Dashboard("Access Denied", view.AccessDeniedPage(), collapsed, user.Email, user.Role, f.Path(), unreadCount),
 	)
 }

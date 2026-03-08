@@ -1,6 +1,7 @@
 package view
 
 import (
+	"encoding/json"
 	"fmt"
 	"github.com/minhtranin/ct/internal/models"
 	"github.com/minhtranin/ct/internal/view/shared/card"
@@ -87,7 +88,7 @@ templ AuditPage(data AuditData) {
 							@table.Head() { Timestamp }
 							@table.Head() { User }
 							@table.Head() { Activity }
-							@table.Head() { IP Address }
+							@table.Head() { Changes }
 						}
 					}
 					@table.Body() {
@@ -120,7 +121,7 @@ templ AuditPage(data AuditData) {
 										</div>
 									}
 									@table.Cell() {
-										<span class="text-xs text-gray-500 font-mono">{ log.IPAddress }</span>
+										@AuditChanges(log)
 									}
 								}
 							}
@@ -169,8 +170,17 @@ templ AuditPage(data AuditData) {
 
 // formatAuditDescription creates a human-readable description
 func formatAuditDescription(log models.AuditLog) string {
+	// Parse JSON changes string
+	var changes map[string]interface{}
+	if log.Changes != "" {
+		_ = json.Unmarshal([]byte(log.Changes), &changes)
+	}
+	if changes == nil {
+		changes = make(map[string]interface{})
+	}
+
 	entityName := ""
-	if name, ok := log.Changes["name"].(string); ok && name != "" {
+	if name, ok := changes["name"].(string); ok && name != "" {
 		entityName = fmt.Sprintf("\"%s\"", name)
 	}
 	
@@ -183,8 +193,8 @@ func formatAuditDescription(log models.AuditLog) string {
 			}
 			return "created a new bank account"
 		case models.AuditEntityTransaction:
-			if amount, ok := log.Changes["amount"].(float64); ok {
-				txnType, _ := log.Changes["type"].(string)
+			if amount, ok := changes["amount"].(float64); ok {
+				txnType, _ := changes["type"].(string)
 				return fmt.Sprintf("created new %s transaction $%.2f", txnType, amount)
 			}
 			return "created a new transaction"
@@ -206,12 +216,12 @@ func formatAuditDescription(log models.AuditLog) string {
 	case models.AuditActionDelete:
 		return fmt.Sprintf("deleted %s", log.Entity)
 	case models.AuditActionApprove:
-		if amount, ok := log.Changes["amount"].(float64); ok {
+		if amount, ok := changes["amount"].(float64); ok {
 			return fmt.Sprintf("approved transaction $%.2f", amount)
 		}
 		return "approved a transaction"
 	case models.AuditActionReject:
-		if amount, ok := log.Changes["amount"].(float64); ok {
+		if amount, ok := changes["amount"].(float64); ok {
 			return fmt.Sprintf("rejected transaction $%.2f", amount)
 		}
 		return "rejected a transaction"
@@ -254,5 +264,72 @@ templ AuditActionBadge(action models.AuditAction) {
 			<span class="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-800">
 				Logout
 			</span>
+	}
+}
+
+// parseAuditChanges parses the JSON changes string into a map
+func parseAuditChanges(log models.AuditLog) map[string]interface{} {
+	var changes map[string]interface{}
+	if log.Changes != "" {
+		_ = json.Unmarshal([]byte(log.Changes), &changes)
+	}
+	if changes == nil {
+		changes = make(map[string]interface{})
+	}
+	return changes
+}
+
+templ AuditChanges(log models.AuditLog) {
+	{{ changes := parseAuditChanges(log) }}
+	if log.Action == models.AuditActionUpdate {
+		// New format: "changes" array of {field, old, new}
+		if changesArr, ok := changes["changes"]; ok {
+			if arr, ok := changesArr.([]interface{}); ok && len(arr) > 0 {
+				<div class="space-y-1">
+					for _, item := range arr {
+						if m, ok := item.(map[string]interface{}); ok {
+							<div class="text-sm flex items-center gap-1 flex-wrap">
+								<span class="text-xs font-medium text-gray-500">{ fmt.Sprintf("%v", m["field"]) }:</span>
+								<span class="text-red-600 line-through">{ fmt.Sprintf("%v", m["old"]) }</span>
+								<span class="text-gray-400">→</span>
+								<span class="text-green-600 font-medium">{ fmt.Sprintf("%v", m["new"]) }</span>
+							</div>
+						}
+					}
+				</div>
+			} else {
+				<span class="text-xs text-gray-400">-</span>
+			}
+		} else if oldVal, hasOld := changes["old_value"]; hasOld {
+			// Legacy format: single old_value/new_value pair
+			if newVal, hasNew := changes["new_value"]; hasNew {
+				<div class="text-sm flex items-center gap-1">
+					if field, ok := changes["field"]; ok {
+						<span class="text-xs font-medium text-gray-500">{ fmt.Sprintf("%v", field) }:</span>
+					}
+					<span class="text-red-600 line-through">{ fmt.Sprintf("%v", oldVal) }</span>
+					<span class="text-gray-400">→</span>
+					<span class="text-green-600 font-medium">{ fmt.Sprintf("%v", newVal) }</span>
+				</div>
+			}
+		} else {
+			<span class="text-xs text-gray-400">-</span>
+		}
+	} else if log.Action == models.AuditActionCreate {
+		if name, ok := changes["name"].(string); ok && name != "" {
+			<span class="text-sm text-gray-600">{ name }</span>
+		} else if amount, ok := changes["amount"].(float64); ok {
+			<span class="text-sm text-gray-600">{ formatMoney(amount) }</span>
+		} else {
+			<span class="text-xs text-gray-400">-</span>
+		}
+	} else if log.Action == models.AuditActionApprove || log.Action == models.AuditActionReject {
+		if amount, ok := changes["amount"].(float64); ok {
+			<span class="text-sm text-gray-600">{ formatMoney(amount) }</span>
+		} else {
+			<span class="text-xs text-gray-400">-</span>
+		}
+	} else {
+		<span class="text-xs text-gray-400">-</span>
 	}
 }

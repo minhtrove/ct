@@ -1,10 +1,8 @@
-// Package models defines MongoDB models for the application
+// Package models defines database models for the application
 package models
 
 import (
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // AccountType represents the type of financial account
@@ -20,21 +18,21 @@ const (
 
 // Account represents a financial account
 type Account struct {
-	ID            primitive.ObjectID `json:"id" bson:"_id,omitempty"`
-	Name          string             `json:"name" bson:"name"`
-	Type          AccountType        `json:"type" bson:"type"`
-	Balance       float64            `json:"balance" bson:"balance"`
-	Currency      string             `json:"currency" bson:"currency"`
-	Description   string             `json:"description" bson:"description"`
-	AccountNumber string             `json:"account_number" bson:"account_number"`
-	CompanyID     primitive.ObjectID `json:"company_id" bson:"company_id"`
-	IsActive      bool               `json:"is_active" bson:"is_active"`
-	CreatedAt     time.Time          `json:"created_at" bson:"created_at"`
-	UpdatedAt     time.Time          `json:"updated_at" bson:"updated_at"`
+	ID            int64       `json:"id"`
+	Name          string      `json:"name"`
+	Type          AccountType `json:"type"`
+	Balance       float64     `json:"balance"`
+	Currency      string      `json:"currency"`
+	Description   string      `json:"description"`
+	AccountNumber string      `json:"account_number"`
+	CompanyID     int64       `json:"company_id"`
+	IsActive      bool        `json:"is_active"`
+	CreatedAt     time.Time   `json:"created_at"`
+	UpdatedAt     time.Time   `json:"updated_at"`
 }
 
 // NewAccount creates a new account with defaults
-func NewAccount(name string, accountType AccountType, currency string, companyID primitive.ObjectID) *Account {
+func NewAccount(name string, accountType AccountType, currency string, companyID int64) *Account {
 	now := time.Now()
 	return &Account{
 		Name:      name,

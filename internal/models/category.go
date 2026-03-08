@@ -1,10 +1,8 @@
-// Package models defines MongoDB models for the application
+// Package models defines database models for the application
 package models
 
 import (
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // CategoryType represents whether category is for income or expense
@@ -17,20 +15,20 @@ const (
 
 // Category represents a transaction category
 type Category struct {
-	ID          primitive.ObjectID `json:"id" bson:"_id,omitempty"`
-	Name        string             `json:"name" bson:"name"`
-	Type        CategoryType       `json:"type" bson:"type"` // income or expense
-	Color       string             `json:"color" bson:"color"`
-	Icon        string             `json:"icon" bson:"icon"`
-	Description string             `json:"description" bson:"description"`
-	CompanyID   primitive.ObjectID `json:"company_id" bson:"company_id"`
-	IsActive    bool               `json:"is_active" bson:"is_active"`
-	CreatedAt   time.Time          `json:"created_at" bson:"created_at"`
-	UpdatedAt   time.Time          `json:"updated_at" bson:"updated_at"`
+	ID          int64        `json:"id"`
+	Name        string       `json:"name"`
+	Type        CategoryType `json:"type"` // income or expense
+	Color       string       `json:"color"`
+	Icon        string       `json:"icon"`
+	Description string       `json:"description"`
+	CompanyID   int64        `json:"company_id"`
+	IsActive    bool         `json:"is_active"`
+	CreatedAt   time.Time    `json:"created_at"`
+	UpdatedAt   time.Time    `json:"updated_at"`
 }
 
 // NewCategory creates a new category
-func NewCategory(name string, categoryType CategoryType, companyID primitive.ObjectID) *Category {
+func NewCategory(name string, categoryType CategoryType, companyID int64) *Category {
 	now := time.Now()
 	return &Category{
 		Name:      name,
@@ -53,7 +51,7 @@ func IsValidCategoryType(t string) bool {
 }
 
 // GetDefaultCategories returns default categories for a new company
-func GetDefaultCategories(companyID primitive.ObjectID) []*Category {
+func GetDefaultCategories(companyID int64) []*Category {
 	now := time.Now()
 	return []*Category{
 		// Income categories

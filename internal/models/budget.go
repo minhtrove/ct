@@ -1,10 +1,8 @@
-// Package models defines MongoDB models for the application
+// Package models defines database models for the application
 package models
 
 import (
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // BudgetPeriod represents the budget time period
@@ -18,25 +16,25 @@ const (
 
 // Budget represents a spending limit for a category
 type Budget struct {
-	ID         primitive.ObjectID `json:"id" bson:"_id,omitempty"`
-	CategoryID primitive.ObjectID `json:"category_id" bson:"category_id"`
-	Name       string             `json:"name" bson:"name"`
-	Amount     float64            `json:"amount" bson:"amount"` // Budget limit
-	Spent      float64            `json:"spent" bson:"spent"`   // Amount spent
-	Currency   string             `json:"currency" bson:"currency"`
-	Period     BudgetPeriod       `json:"period" bson:"period"`
-	StartDate  time.Time          `json:"start_date" bson:"start_date"`
-	EndDate    time.Time          `json:"end_date" bson:"end_date"`
-	CompanyID  primitive.ObjectID `json:"company_id" bson:"company_id"`
-	IsActive   bool               `json:"is_active" bson:"is_active"`
-	CreatedAt  time.Time          `json:"created_at" bson:"created_at"`
-	UpdatedAt  time.Time          `json:"updated_at" bson:"updated_at"`
+	ID         int64        `json:"id"`
+	CategoryID int64        `json:"category_id"`
+	Name       string       `json:"name"`
+	Amount     float64      `json:"amount"` // Budget limit
+	Spent      float64      `json:"spent"`  // Amount spent
+	Currency   string       `json:"currency"`
+	Period     BudgetPeriod `json:"period"`
+	StartDate  time.Time    `json:"start_date"`
+	EndDate    time.Time    `json:"end_date"`
+	CompanyID  int64        `json:"company_id"`
+	IsActive   bool         `json:"is_active"`
+	CreatedAt  time.Time    `json:"created_at"`
+	UpdatedAt  time.Time    `json:"updated_at"`
 	// Populated fields
-	CategoryName string `json:"category_name,omitempty" bson:"-"`
+	CategoryName string `json:"category_name,omitempty"`
 }
 
 // NewBudget creates a new budget
-func NewBudget(name string, categoryID primitive.ObjectID, amount float64, currency string, period BudgetPeriod, companyID primitive.ObjectID) *Budget {
+func NewBudget(name string, categoryID int64, amount float64, currency string, period BudgetPeriod, companyID int64) *Budget {
 	now := time.Now()
 	startDate, endDate := GetBudgetPeriodDates(period, now)
 	return &Budget{

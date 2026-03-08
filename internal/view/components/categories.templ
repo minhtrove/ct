@@ -54,10 +54,10 @@ templ CategoriesPage(data CategoriesData) {
 										<span class="font-medium text-gray-900">{ cat.Name }</span>
 									</div>
 									<div class="flex gap-2">
-										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-cat-%s", cat.ID.Hex())}) {
+										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
 											@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Edit }
 										}
-										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-cat-%s", cat.ID.Hex())}) {
+										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
 											@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Delete }
 										}
 									</div>
@@ -93,10 +93,10 @@ templ CategoriesPage(data CategoriesData) {
 										<span class="font-medium text-gray-900">{ cat.Name }</span>
 									</div>
 									<div class="flex gap-2">
-										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-cat-%s", cat.ID.Hex())}) {
+										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
 											@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Edit }
 										}
-										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-cat-%s", cat.ID.Hex())}) {
+										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
 											@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Delete }
 										}
 									</div>
@@ -118,7 +118,12 @@ templ CategoriesPage(data CategoriesData) {
 				@dialog.Title() { Add New Category }
 				@dialog.Description() { Create a category for organizing transactions }
 			}
-			<form action="/api/categories" method="POST" class="space-y-4">
+			<form 
+				hx-post="/api/categories"
+				hx-target="#toast-container"
+				hx-swap="innerHTML"
+				class="space-y-4"
+			>
 				<div>
 					<label class="block text-sm font-medium text-gray-700 mb-1">Category Name</label>
 					@input.Input(input.Props{
@@ -155,15 +160,37 @@ templ CategoriesPage(data CategoriesData) {
 			</form>
 		}
 	}
+
+	<!-- Handle closeDialogAndRefresh event for HTMX -->
+	<script>
+		document.body.addEventListener('closeDialogAndRefresh', function() {
+			if (window.tui && window.tui.dialog) {
+				document.querySelectorAll('[data-tui-dialog-content][data-tui-dialog-open="true"]').forEach(function(dialog) {
+					var instanceId = dialog.getAttribute('data-dialog-instance');
+					if (instanceId) {
+						window.tui.dialog.close(instanceId);
+					}
+				});
+			}
+			setTimeout(function() {
+				window.location.reload();
+			}, 1000);
+		});
+	</script>
 }
 
 templ categoryEditDialog(cat models.Category) {
-	@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("edit-cat-%s", cat.ID.Hex())}) {
+	@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("edit-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
 		@dialog.Content(dialog.ContentProps{Class: "max-w-md"}) {
 			@dialog.Header() {
 				@dialog.Title() { Edit Category }
 			}
-			<form action={ templ.SafeURL(fmt.Sprintf("/api/categories/%s", cat.ID.Hex())) } method="POST" class="space-y-4">
+			<form 
+				hx-post={ fmt.Sprintf("/api/categories/%d", cat.ID) }
+				hx-target="#toast-container"
+				hx-swap="innerHTML"
+				class="space-y-4"
+			>
 				<div>
 					<label class="block text-sm font-medium text-gray-700 mb-1">Category Name</label>
 					@input.Input(input.Props{
@@ -202,7 +229,7 @@ templ categoryEditDialog(cat models.Category) {
 }
 
 templ categoryDeleteDialog(cat models.Category) {
-	@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("delete-cat-%s", cat.ID.Hex())}) {
+	@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("delete-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
 		@dialog.Content(dialog.ContentProps{Class: "max-w-md"}) {
 			@dialog.Header() {
 				@dialog.Title() { Delete Category }
@@ -210,7 +237,11 @@ templ categoryDeleteDialog(cat models.Category) {
 					Are you sure you want to delete "{ cat.Name }"? This action cannot be undone.
 				}
 			}
-			<form action={ templ.SafeURL(fmt.Sprintf("/api/categories/%s/delete", cat.ID.Hex())) } method="POST">
+			<form 
+				hx-post={ fmt.Sprintf("/api/categories/%d/delete", cat.ID) }
+				hx-target="#toast-container"
+				hx-swap="innerHTML"
+			>
 				@dialog.Footer() {
 					@dialog.Close() {
 						@button.Button(button.Props{Variant: button.VariantOutline}) { Cancel }

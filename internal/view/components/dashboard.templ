@@ -197,7 +197,7 @@ templ DashboardPage(data DashboardData) {
 										<p class={ "font-semibold", templ.KV("text-green-600", acc.Balance >= 0), templ.KV("text-red-600", acc.Balance < 0) }>
 											{ formatMoney(acc.Balance) }
 										</p>
-										<p class="text-xs text-gray-500">{ acc.Currency }</p>
+										<p class="text-xs text-gray-500">VND</p>
 									</div>
 								</div>
 							}
@@ -298,10 +298,30 @@ templ DashboardPage(data DashboardData) {
 
 // Helper functions
 func formatMoney(amount float64) string {
-	if amount >= 0 {
-		return fmt.Sprintf("$%.2f", amount)
+	negative := amount < 0
+	if negative {
+		amount = -amount
 	}
-	return fmt.Sprintf("-$%.2f", -amount)
+	// Format integer part with dot separators (Vietnamese style)
+	intPart := int64(amount)
+	if intPart == 0 {
+		if negative {
+			return "-0 ₫"
+		}
+		return "0 ₫"
+	}
+	result := ""
+	for i := 0; intPart > 0; i++ {
+		if i > 0 && i%3 == 0 {
+			result = "." + result
+		}
+		result = string(rune('0'+intPart%10)) + result
+		intPart /= 10
+	}
+	if negative {
+		return "-" + result + " ₫"
+	}
+	return result + " ₫"
 }
 
 func minFloat(a, b float64) float64 {

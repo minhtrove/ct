@@ -2,9 +2,11 @@
 package handler
 
 import (
+	"database/sql"
 	"fmt"
 	"math/rand"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,18 +16,16 @@ import (
 	"github.com/minhtranin/ct/internal/logger"
 	"github.com/minhtranin/ct/internal/models"
 	"github.com/minhtranin/ct/internal/view/shared/toast"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/mongo"
 )
 
 var (
-	db             *mongo.Client
+	db             *sql.DB
 	sesClient      *email.SESClient
 	sessionManager *auth.SessionManager
 )
 
 // InitAuth initializes the auth handlers
-func InitAuth(database *mongo.Client) {
+func InitAuth(database *sql.DB) {
 	db = database
 	var err error
 	sesClient, err = email.NewSESClient()
@@ -43,12 +43,12 @@ func generateVerificationCode() string {
 
 // SignUp handles POST /api/auth/signup
 func SignUp(c *fiber.Ctx) error {
-	email := strings.TrimSpace(c.FormValue("email"))
+	emailAddr := strings.TrimSpace(c.FormValue("email"))
 	password := c.FormValue("password")
 	confirmPassword := c.FormValue("confirm-password")
 
 	// Validate input
-	if email == "" || password == "" {
+	if emailAddr == "" || password == "" {
 		c.Set("Content-Type", "text/html")
 		return toast.Toast(toast.Props{
 			Title:         "Email and password are required",
@@ -87,11 +87,9 @@ func SignUp(c *fiber.Ctx) error {
 		}).Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	usersCollection := db.Database("ct").Collection("users")
-
 	// Check if user already exists
-	var existingUser models.User
-	err := usersCollection.FindOne(c.Context(), bson.M{"email": email}).Decode(&existingUser)
+	var existingID int64
+	err := db.QueryRow("SELECT id FROM users WHERE email = ?", emailAddr).Scan(&existingID)
 	if err == nil {
 		c.Set("Content-Type", "text/html")
 		return toast.Toast(toast.Props{
@@ -124,22 +122,13 @@ func SignUp(c *fiber.Ctx) error {
 	// Generate 6-digit verification code
 	verifyCode := generateVerificationCode()
 	expiresAt := time.Now().Add(15 * time.Minute) // Code expires in 15 minutes
-
-	// Create user (unverified)
 	now := time.Now()
-	user := models.User{
-		Email:           email,
-		PasswordHash:    hashedPassword,
-		CreatedAt:       now,
-		UpdatedAt:       now,
-		LastLoginAt:     now,
-		EmailVerified:   false,
-		VerifyToken:     verifyCode,
-		VerifyExpiresAt: expiresAt,
-		LastEmailSentAt: now,
-	}
 
-	_, err = usersCollection.InsertOne(c.Context(), user)
+	// Insert user with default 'dev' role
+	result, err := db.Exec(`
+		INSERT INTO users (email, password_hash, name, role, email_verified, verify_token, verify_expires_at, last_email_sent_at, created_at, updated_at, last_login_at)
+		VALUES (?, ?, '', 'dev', 0, ?, ?, ?, ?, ?, ?)
+	`, emailAddr, hashedPassword, verifyCode, expiresAt, now, now, now, now)
 	if err != nil {
 		logger.Error("Auth", "Failed to create user: "+err.Error())
 		c.Set("Content-Type", "text/html")
@@ -154,25 +143,26 @@ func SignUp(c *fiber.Ctx) error {
 		}).Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	logger.Info("Auth", "User created: "+email)
+	userID, _ := result.LastInsertId()
+	logger.Info("Auth", fmt.Sprintf("User created: %s (ID: %d)", emailAddr, userID))
 
 	// Send verification email
 	if sesClient != nil {
-		go sendVerificationEmail(email, verifyCode)
+		go sendVerificationEmail(emailAddr, verifyCode)
 	}
 
 	// Redirect to verify email page using HX-Redirect for HTMX
-	c.Set("HX-Redirect", "/verify-email?email="+email)
+	c.Set("HX-Redirect", "/verify-email?email="+emailAddr)
 	return c.SendStatus(fiber.StatusOK)
 }
 
 // SignIn handles POST /api/auth/signin
 func SignIn(c *fiber.Ctx) error {
-	email := strings.TrimSpace(c.FormValue("email"))
+	emailAddr := strings.TrimSpace(c.FormValue("email"))
 	password := c.FormValue("password")
 
 	// Validate input
-	if email == "" || password == "" {
+	if emailAddr == "" || password == "" {
 		c.Set("Content-Type", "text/html")
 		return toast.Toast(toast.Props{
 			Title:         "Email and password are required",
@@ -185,12 +175,15 @@ func SignIn(c *fiber.Ctx) error {
 		}).Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	usersCollection := db.Database("ct").Collection("users")
-
 	// Find user
 	var user models.User
-	err := usersCollection.FindOne(c.Context(), bson.M{"email": email}).Decode(&user)
-	if err == mongo.ErrNoDocuments {
+	var emailVerified int
+	err := db.QueryRow(`
+		SELECT id, email, password_hash, name, role, COALESCE(company_id, 0), email_verified, last_login_at, created_at, updated_at
+		FROM users WHERE email = ?
+	`, emailAddr).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Name, &user.Role, &user.CompanyID, &emailVerified, &user.LastLoginAt, &user.CreatedAt, &user.UpdatedAt)
+
+	if err == sql.ErrNoRows {
 		c.Set("Content-Type", "text/html")
 		return toast.Toast(toast.Props{
 			Title:         "Invalid email or password",
@@ -216,10 +209,12 @@ func SignIn(c *fiber.Ctx) error {
 		}).Render(c.Context(), c.Response().BodyWriter())
 	}
 
+	user.EmailVerified = emailVerified == 1
+
 	// Check if email is verified
 	if !user.EmailVerified {
 		// Set HTMX redirect header for client-side redirect to verify email page
-		c.Set("HX-Redirect", "/verify-email?email="+email)
+		c.Set("HX-Redirect", "/verify-email?email="+emailAddr)
 		return c.SendStatus(fiber.StatusOK)
 	}
 
@@ -238,11 +233,9 @@ func SignIn(c *fiber.Ctx) error {
 	}
 
 	// Update last login
-	usersCollection.UpdateOne(c.Context(), bson.M{"_id": user.ID}, bson.M{
-		"$set": bson.M{"last_login_at": time.Now()},
-	})
+	db.Exec("UPDATE users SET last_login_at = ? WHERE id = ?", time.Now(), user.ID)
 
-	logger.Info("Auth", "User signed in: "+email)
+	logger.Info("Auth", "User signed in: "+emailAddr)
 
 	// Set session
 	sessionManager.SetSession(c, &user)
@@ -254,10 +247,10 @@ func SignIn(c *fiber.Ctx) error {
 
 // VerifyCode handles POST /api/auth/verify-code
 func VerifyCode(c *fiber.Ctx) error {
-	email := strings.TrimSpace(c.FormValue("email"))
+	emailAddr := strings.TrimSpace(c.FormValue("email"))
 	code := strings.TrimSpace(c.FormValue("code"))
 
-	if email == "" || code == "" {
+	if emailAddr == "" || code == "" {
 		c.Set("Content-Type", "text/html")
 		return toast.Toast(toast.Props{
 			Title:         "Email and code are required",
@@ -270,17 +263,14 @@ func VerifyCode(c *fiber.Ctx) error {
 		}).Render(c.Context(), c.Response().BodyWriter())
 	}
 
-	usersCollection := db.Database("ct").Collection("users")
-
 	// Find user with valid verification code
 	var user models.User
-	err := usersCollection.FindOne(c.Context(), bson.M{
-		"email":             email,
-		"verify_token":      code,
-		"verify_expires_at": bson.M{"$gt": time.Now()},
-	}).Decode(&user)
+	err := db.QueryRow(`
+		SELECT id, email, password_hash, name, role, COALESCE(company_id, 0), created_at, updated_at
+		FROM users WHERE email = ? AND verify_token = ? AND verify_expires_at > ?
+	`, emailAddr, code, time.Now()).Scan(&user.ID, &user.Email, &user.PasswordHash, &user.Name, &user.Role, &user.CompanyID, &user.CreatedAt, &user.UpdatedAt)
 
-	if err == mongo.ErrNoDocuments {
+	if err == sql.ErrNoRows {
 		c.Set("Content-Type", "text/html")
 		return toast.Toast(toast.Props{
 			Title:         "Invalid or expired verification code",
@@ -307,16 +297,12 @@ func VerifyCode(c *fiber.Ctx) error {
 	}
 
 	// Update user as verified and clear token
-	usersCollection.UpdateOne(c.Context(), bson.M{"_id": user.ID}, bson.M{
-		"$set": bson.M{
-			"email_verified":    true,
-			"verify_token":      "",
-			"verify_expires_at": time.Time{},
-			"updated_at":        time.Now(),
-		},
-	})
+	db.Exec(`
+		UPDATE users SET email_verified = 1, verify_token = '', verify_expires_at = NULL, updated_at = ?
+		WHERE id = ?
+	`, time.Now(), user.ID)
 
-	logger.Info("Auth", "Email verified with code: "+email)
+	logger.Info("Auth", "Email verified with code: "+emailAddr)
 
 	// Set session and redirect to dashboard
 	sessionManager.SetSession(c, &user)
@@ -328,26 +314,32 @@ func VerifyCode(c *fiber.Ctx) error {
 
 // ResendVerification handles POST /api/auth/resend-verification
 func ResendVerification(c *fiber.Ctx) error {
-	email := c.Query("email")
-	if email == "" {
-		email = strings.TrimSpace(c.FormValue("email"))
+	emailAddr := c.Query("email")
+	if emailAddr == "" {
+		emailAddr = strings.TrimSpace(c.FormValue("email"))
 	}
 
-	if email == "" {
+	if emailAddr == "" {
 		return c.Status(fiber.StatusBadRequest).SendString("Email is required")
 	}
 
-	usersCollection := db.Database("ct").Collection("users")
-
 	// Find user
 	var user models.User
-	err := usersCollection.FindOne(c.Context(), bson.M{"email": email}).Decode(&user)
-	if err == mongo.ErrNoDocuments {
+	var lastEmailSentAt sql.NullTime
+	err := db.QueryRow(`
+		SELECT id, email, last_email_sent_at FROM users WHERE email = ?
+	`, emailAddr).Scan(&user.ID, &user.Email, &lastEmailSentAt)
+
+	if err == sql.ErrNoRows {
 		return c.Status(fiber.StatusNotFound).SendString("User not found")
 	}
 	if err != nil {
 		logger.Error("Auth", "Database error: "+err.Error())
 		return c.Status(fiber.StatusInternalServerError).SendString("Failed to resend verification")
+	}
+
+	if lastEmailSentAt.Valid {
+		user.LastEmailSentAt = lastEmailSentAt.Time
 	}
 
 	// Check 1-minute cooldown
@@ -373,19 +365,16 @@ func ResendVerification(c *fiber.Ctx) error {
 	expiresAt := time.Now().Add(15 * time.Minute)
 
 	// Update verification code and LastEmailSentAt
-	usersCollection.UpdateOne(c.Context(), bson.M{"_id": user.ID}, bson.M{
-		"$set": bson.M{
-			"verify_token":       newCode,
-			"verify_expires_at":  expiresAt,
-			"last_email_sent_at": time.Now(),
-		},
-	})
+	db.Exec(`
+		UPDATE users SET verify_token = ?, verify_expires_at = ?, last_email_sent_at = ?
+		WHERE id = ?
+	`, newCode, expiresAt, time.Now(), user.ID)
 
-	logger.Info("Auth", "Verification code resent for: "+email)
+	logger.Info("Auth", "Verification code resent for: "+emailAddr)
 
 	// Send verification email
 	if sesClient != nil {
-		go sendVerificationEmail(email, newCode)
+		go sendVerificationEmail(emailAddr, newCode)
 	}
 
 	// Return success response
@@ -397,18 +386,16 @@ func ResendVerification(c *fiber.Ctx) error {
 func ForgotPassword(c *fiber.Ctx) error {
 	logger.Info("Auth", "ForgotPassword called")
 
-	email := strings.TrimSpace(c.FormValue("email"))
+	emailAddr := strings.TrimSpace(c.FormValue("email"))
 
-	if email == "" {
+	if emailAddr == "" {
 		return c.Status(fiber.StatusBadRequest).SendString("Email is required")
 	}
 
-	usersCollection := db.Database("ct").Collection("users")
-
 	// Find user
-	var user models.User
-	err := usersCollection.FindOne(c.Context(), bson.M{"email": email}).Decode(&user)
-	if err == mongo.ErrNoDocuments {
+	var userID int64
+	err := db.QueryRow("SELECT id FROM users WHERE email = ?", emailAddr).Scan(&userID)
+	if err == sql.ErrNoRows {
 		// Don't reveal if email exists or not
 		return c.Redirect("/signin")
 	}
@@ -425,18 +412,16 @@ func ForgotPassword(c *fiber.Ctx) error {
 	}
 
 	// Update user with reset token
-	usersCollection.UpdateOne(c.Context(), bson.M{"_id": user.ID}, bson.M{
-		"$set": bson.M{
-			"reset_token":      resetToken,
-			"reset_expires_at": time.Now().Add(1 * time.Hour),
-		},
-	})
+	db.Exec(`
+		UPDATE users SET reset_token = ?, reset_expires_at = ?
+		WHERE id = ?
+	`, resetToken, time.Now().Add(1*time.Hour), userID)
 
-	logger.Info("Auth", "Password reset requested for: "+email)
+	logger.Info("Auth", "Password reset requested for: "+emailAddr)
 
 	// Send reset email
 	if sesClient != nil {
-		go sendPasswordResetEmail(email, resetToken)
+		go sendPasswordResetEmail(emailAddr, resetToken)
 	}
 
 	// Set HTMX redirect header for client-side redirect
@@ -462,16 +447,14 @@ func ResetPassword(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).SendString("Password must be at least 8 characters")
 	}
 
-	usersCollection := db.Database("ct").Collection("users")
-
 	// Find user with valid reset token
-	var user models.User
-	err := usersCollection.FindOne(c.Context(), bson.M{
-		"reset_token":      token,
-		"reset_expires_at": bson.M{"$gt": time.Now()},
-	}).Decode(&user)
+	var userID int64
+	var userEmail string
+	err := db.QueryRow(`
+		SELECT id, email FROM users WHERE reset_token = ? AND reset_expires_at > ?
+	`, token, time.Now()).Scan(&userID, &userEmail)
 
-	if err == mongo.ErrNoDocuments {
+	if err == sql.ErrNoRows {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid or expired reset token")
 	}
 	if err != nil {
@@ -487,16 +470,12 @@ func ResetPassword(c *fiber.Ctx) error {
 	}
 
 	// Update password and clear reset token
-	usersCollection.UpdateOne(c.Context(), bson.M{"_id": user.ID}, bson.M{
-		"$set": bson.M{
-			"password_hash":    hashedPassword,
-			"reset_token":      "",
-			"reset_expires_at": time.Time{},
-			"updated_at":       time.Now(),
-		},
-	})
+	db.Exec(`
+		UPDATE users SET password_hash = ?, reset_token = '', reset_expires_at = NULL, updated_at = ?
+		WHERE id = ?
+	`, hashedPassword, time.Now(), userID)
 
-	logger.Info("Auth", "Password reset for: "+user.Email)
+	logger.Info("Auth", "Password reset for: "+userEmail)
 
 	// Set HTMX redirect header for client-side redirect
 	c.Set("HX-Redirect", "/signin")
@@ -511,16 +490,14 @@ func VerifyEmail(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).SendString("Token is required")
 	}
 
-	usersCollection := db.Database("ct").Collection("users")
-
 	// Find user with valid verification token
-	var user models.User
-	err := usersCollection.FindOne(c.Context(), bson.M{
-		"verify_token":      token,
-		"verify_expires_at": bson.M{"$gt": time.Now()},
-	}).Decode(&user)
+	var userID int64
+	var userEmail string
+	err := db.QueryRow(`
+		SELECT id, email FROM users WHERE verify_token = ? AND verify_expires_at > ?
+	`, token, time.Now()).Scan(&userID, &userEmail)
 
-	if err == mongo.ErrNoDocuments {
+	if err == sql.ErrNoRows {
 		return c.Status(fiber.StatusBadRequest).SendString("Invalid or expired verification token")
 	}
 	if err != nil {
@@ -529,16 +506,12 @@ func VerifyEmail(c *fiber.Ctx) error {
 	}
 
 	// Update user as verified and clear token
-	usersCollection.UpdateOne(c.Context(), bson.M{"_id": user.ID}, bson.M{
-		"$set": bson.M{
-			"email_verified":    true,
-			"verify_token":      "",
-			"verify_expires_at": time.Time{},
-			"updated_at":        time.Now(),
-		},
-	})
+	db.Exec(`
+		UPDATE users SET email_verified = 1, verify_token = '', verify_expires_at = NULL, updated_at = ?
+		WHERE id = ?
+	`, time.Now(), userID)
 
-	logger.Info("Auth", "Email verified: "+user.Email)
+	logger.Info("Auth", "Email verified: "+userEmail)
 
 	return c.Redirect("/dashboard")
 }
@@ -609,14 +582,20 @@ func sendVerificationEmail(toEmail, code string) {
 	}
 
 	// Send the email
-	logger.Info("Email", "Sending verification email to: "+toEmail)
+	actualEmail := toEmail
+	if sesClient != nil && sesClient.GetDevEmailOverride() != "" {
+		actualEmail = sesClient.GetDevEmailOverride()
+		logger.Info("Email", "Sending verification email to dev override: "+actualEmail+" (original recipient: "+toEmail+")")
+	} else {
+		logger.Info("Email", "Sending verification email to: "+toEmail)
+	}
 	result, err := sesClient.SendEmail(input)
 	if err != nil {
 		logger.Error("Email", "Failed to send verification email via SES: "+err.Error())
 		return
 	}
 
-	logger.Info("Email", "Verification email sent successfully to: "+toEmail+", MessageID: "+*result.MessageId)
+	logger.Info("Email", "Verification email sent successfully to: "+actualEmail+", MessageID: "+*result.MessageId)
 }
 
 // sendPasswordResetEmail sends password reset email
@@ -682,14 +661,20 @@ func sendPasswordResetEmail(toEmail, token string) {
 	}
 
 	// Send the email
-	logger.Info("Email", "Sending password reset email to: "+toEmail)
+	actualEmail := toEmail
+	if sesClient != nil && sesClient.GetDevEmailOverride() != "" {
+		actualEmail = sesClient.GetDevEmailOverride()
+		logger.Info("Email", "Sending password reset email to dev override: "+actualEmail+" (original recipient: "+toEmail+")")
+	} else {
+		logger.Info("Email", "Sending password reset email to: "+toEmail)
+	}
 	result, err := sesClient.SendEmail(input)
 	if err != nil {
 		logger.Error("Email", "Failed to send password reset email via SES: "+err.Error())
 		return
 	}
 
-	logger.Info("Email", "Password reset email sent successfully to: "+toEmail+", MessageID: "+*result.MessageId)
+	logger.Info("Email", "Password reset email sent successfully to: "+actualEmail+", MessageID: "+*result.MessageId)
 }
 
 // GetSession returns the user ID from session (for use in page handlers)
@@ -698,7 +683,7 @@ func GetSession(c *fiber.Ctx) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return userID.Hex(), nil
+	return strconv.FormatInt(userID, 10), nil
 }
 
 // ClearSession clears the user session (for use in middleware)
@@ -707,7 +692,7 @@ func ClearSession(c *fiber.Ctx) error {
 }
 
 // GetDB returns the database instance (for use in page handlers)
-func GetDB() *mongo.Client {
+func GetDB() *sql.DB {
 	return db
 }
 
