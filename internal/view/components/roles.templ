@@ -2,11 +2,14 @@ package view
 
 import (
 	"fmt"
+	"strings"
 	"github.com/minhtranin/ct/internal/view/shared/card"
 	"github.com/minhtranin/ct/internal/view/shared/checkbox"
 	"github.com/minhtranin/ct/internal/view/shared/button"
 	"github.com/minhtranin/ct/internal/view/shared/dialog"
 	"github.com/minhtranin/ct/internal/view/shared/input"
+	"github.com/minhtranin/ct/internal/view/shared/label"
+	"github.com/minhtranin/ct/internal/view/shared/selectbox"
 )
 
 // RoleData represents a role with its permissions
@@ -36,23 +39,13 @@ type RoleInheritance struct {
 	ParentRole  string
 }
 
-// NotificationPolicyData represents notification settings for a role
-type NotificationPolicyData struct {
-	Role                string
-	BudgetAlert         bool
-	DailyReport         bool
-	TransactionCreated  bool
-	ApprovalResult      bool
-}
-
 // RolesPageData contains data for roles page
 type RolesPageData struct {
-	Roles                []RoleData
-	Resources            []ResourceData
-	Actions              []ActionData
-	CanUpdateRoles       bool
-	Inheritances         []RoleInheritance
-	NotificationPolicies []NotificationPolicyData
+	Roles          []RoleData
+	Resources      []ResourceData
+	Actions        []ActionData
+	CanUpdateRoles bool
+	Inheritances   []RoleInheritance
 }
 
 templ RolesPage(data RolesPageData) {
@@ -262,79 +255,6 @@ templ RolesPage(data RolesPageData) {
 		</div>
 		}
 
-		<!-- Notification Policies Section - only visible to super_admin -->
-		if data.CanUpdateRoles && len(data.NotificationPolicies) > 0 {
-			<div class="mt-6">
-				@card.Card() {
-					<div class="p-6">
-						<div class="mb-4">
-							<h2 class="text-xl font-semibold text-gray-900">Notification Policies</h2>
-							<p class="text-sm text-gray-600">Configure which notification types each role receives</p>
-						</div>
-						<div class="overflow-x-auto">
-							<table class="w-full">
-								<thead>
-									<tr class="border-b border-gray-200">
-										<th class="text-left py-3 px-4 font-medium text-gray-700">Role</th>
-										<th class="text-center py-3 px-4 font-medium text-gray-700">
-											<div class="flex flex-col items-center">
-												<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mb-1 text-red-500"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-												<span class="text-xs">Budget Alert</span>
-											</div>
-										</th>
-										<th class="text-center py-3 px-4 font-medium text-gray-700">
-											<div class="flex flex-col items-center">
-												<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mb-1 text-blue-500"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-												<span class="text-xs">Daily Report</span>
-											</div>
-										</th>
-										<th class="text-center py-3 px-4 font-medium text-gray-700">
-											<div class="flex flex-col items-center">
-												<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mb-1 text-green-500"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
-												<span class="text-xs">Transaction Created</span>
-											</div>
-										</th>
-										<th class="text-center py-3 px-4 font-medium text-gray-700">
-											<div class="flex flex-col items-center">
-												<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mb-1 text-purple-500"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-												<span class="text-xs">Approval Result</span>
-											</div>
-										</th>
-									</tr>
-								</thead>
-								<tbody>
-									for _, policy := range data.NotificationPolicies {
-										<tr class="border-b border-gray-100 hover:bg-gray-50">
-											<td class="py-3 px-4">
-												@NewRoleBadge(policy.Role)
-											</td>
-											<td class="py-3 px-4 text-center">
-												@NotificationPolicyCheckbox(policy.Role, "budget_alert", policy.BudgetAlert)
-											</td>
-											<td class="py-3 px-4 text-center">
-												@NotificationPolicyCheckbox(policy.Role, "daily_report", policy.DailyReport)
-											</td>
-											<td class="py-3 px-4 text-center">
-												@NotificationPolicyCheckbox(policy.Role, "transaction_created", policy.TransactionCreated)
-											</td>
-											<td class="py-3 px-4 text-center">
-												@NotificationPolicyCheckbox(policy.Role, "approval_result", policy.ApprovalResult)
-											</td>
-										</tr>
-									}
-								</tbody>
-							</table>
-						</div>
-						<div class="mt-4 p-3 bg-gray-50 rounded-lg">
-							<p class="text-xs text-gray-600">
-								<strong>Note:</strong> These settings control which notification types are sent to users of each role. 
-								Users will only receive notifications if their role has the corresponding type enabled.
-							</p>
-						</div>
-					</div>
-				}
-			</div>
-		}
 	</div>
 
 	<!-- New Role Dialog -->
@@ -351,7 +271,7 @@ templ RolesPage(data RolesPageData) {
 				class="space-y-4"
 			>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Role ID</label>
+					@label.Label() { Role ID }
 					@input.Input(input.Props{
 						Name:        "role",
 						Type:        input.TypeText,
@@ -361,7 +281,7 @@ templ RolesPage(data RolesPageData) {
 					<p class="mt-1 text-xs text-gray-500">Lowercase letters and underscores only</p>
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Display Name</label>
+					@label.Label() { Display Name }
 					@input.Input(input.Props{
 						Name:        "display_name",
 						Type:        input.TypeText,
@@ -370,13 +290,17 @@ templ RolesPage(data RolesPageData) {
 					})
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Inherit From (Optional)</label>
-					<select name="parent_role" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm">
-						<option value="">No inheritance</option>
+					@label.Label() { Inherit From (Optional) }
+					@selectbox.SelectBox() {
+					@selectbox.Trigger(selectbox.TriggerProps{Name: "parent_role"}) {
+						@selectbox.Value(selectbox.ValueProps{Placeholder: "No inheritance"})
+					}
+					@selectbox.Content() {
 						for _, role := range data.Roles {
-							<option value={ role.Role }>{ role.DisplayName }</option>
+							@selectbox.Item(selectbox.ItemProps{Value: role.Role}) { { role.DisplayName } }
 						}
-					</select>
+					}
+				}
 					<p class="mt-1 text-xs text-gray-500">The new role will inherit all permissions from the parent role</p>
 				</div>
 				@dialog.Footer() {
@@ -403,23 +327,31 @@ templ RolesPage(data RolesPageData) {
 				class="space-y-4"
 			>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Child Role</label>
-					<select name="child_role" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm" required>
-						<option value="">Select child role</option>
+					@label.Label() { Child Role }
+					@selectbox.SelectBox() {
+					@selectbox.Trigger(selectbox.TriggerProps{Name: "child_role"}) {
+						@selectbox.Value(selectbox.ValueProps{Placeholder: "Select child role"})
+					}
+					@selectbox.Content() {
 						for _, role := range data.Roles {
-							<option value={ role.Role }>{ role.DisplayName }</option>
+							@selectbox.Item(selectbox.ItemProps{Value: role.Role}) { { role.DisplayName } }
 						}
-					</select>
+					}
+				}
 					<p class="mt-1 text-xs text-gray-500">This role will inherit permissions</p>
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Parent Role</label>
-					<select name="parent_role" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm" required>
-						<option value="">Select parent role</option>
+					@label.Label() { Parent Role }
+					@selectbox.SelectBox() {
+					@selectbox.Trigger(selectbox.TriggerProps{Name: "parent_role"}) {
+						@selectbox.Value(selectbox.ValueProps{Placeholder: "Select parent role"})
+					}
+					@selectbox.Content() {
 						for _, role := range data.Roles {
-							<option value={ role.Role }>{ role.DisplayName }</option>
+							@selectbox.Item(selectbox.ItemProps{Value: role.Role}) { { role.DisplayName } }
 						}
-					</select>
+					}
+				}
 					<p class="mt-1 text-xs text-gray-500">This role's permissions will be inherited</p>
 				</div>
 				@dialog.Footer() {
@@ -526,18 +458,25 @@ templ RolesPage(data RolesPageData) {
 	</script>
 }
 
+// sanitizeID replaces characters that are invalid in HTML IDs (slashes, asterisks, etc.)
+func sanitizeID(s string) string {
+	s = strings.ReplaceAll(s, "/", "_")
+	s = strings.ReplaceAll(s, "*", "_")
+	return s
+}
+
 templ PermissionCheckbox(role, resource, action string, checked bool) {
 	<div class="flex justify-center">
 		@checkbox.Checkbox(checkbox.Props{
-			ID: fmt.Sprintf("perm-%s-%s-%s", role, resource, action),
-			Name: fmt.Sprintf("perm-%s-%s-%s", role, resource, action),
+			ID: fmt.Sprintf("perm-%s-%s-%s", sanitizeID(role), sanitizeID(resource), sanitizeID(action)),
 			Checked: checked,
 			Attributes: templ.Attributes{
-				"hx-post": fmt.Sprintf("/api/roles/%s/permissions", role),
-				"hx-vals": fmt.Sprintf(`{"resource": "%s", "action": "%s"}`, resource, action),
-				"hx-target": "#toast-container",
-				"hx-swap": "innerHTML",
+				"hx-post":    fmt.Sprintf("/api/roles/%s/permissions", role),
+				"hx-vals":    fmt.Sprintf(`{"resource": "%s", "action": "%s"}`, resource, action),
+				"hx-target":  "#toast-container",
+				"hx-swap":    "innerHTML",
 				"hx-trigger": "change",
+				"hx-include": "none",
 			},
 		})
 	</div>
@@ -654,19 +593,3 @@ templ NewRoleBadge(role string) {
 	}
 }
 
-templ NotificationPolicyCheckbox(role, notificationType string, checked bool) {
-	<div class="flex justify-center">
-		@checkbox.Checkbox(checkbox.Props{
-			ID: fmt.Sprintf("notif-%s-%s", role, notificationType),
-			Name: fmt.Sprintf("notif-%s-%s", role, notificationType),
-			Checked: checked,
-			Attributes: templ.Attributes{
-				"hx-post": "/api/notification-policies",
-				"hx-vals": fmt.Sprintf(`{"role": "%s", "notification_type": "%s"}`, role, notificationType),
-				"hx-target": "#toast-container",
-				"hx-swap": "innerHTML",
-				"hx-trigger": "change",
-			},
-		})
-	</div>
-}

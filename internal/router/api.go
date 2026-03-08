@@ -153,13 +153,10 @@ func registerAPI(app *fiber.App) {
 		middleware.RequireAuth(),
 		handler.DeleteNotification)
 
-	// Notification policy routes - super_admin only
-	app.Get("/api/notification-policies",
+	// Report routes - for testing/manual trigger
+	app.Post("/api/reports/daily/generate",
 		middleware.RequireAuth(),
-		authz.RequirePermission(authz.ResourceRoles, authz.ActionView),
-		handler.GetNotificationPolicies)
-	app.Post("/api/notification-policies",
-		middleware.RequireAuth(),
-		authz.RequirePermission(authz.ResourceRoles, authz.ActionUpdate),
-		handler.UpdateNotificationPolicy)
+		authz.RequirePermission(authz.ResourceReports, authz.ActionView),
+		handler.TriggerDailyReport)
+
 }

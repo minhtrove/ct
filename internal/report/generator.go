@@ -266,7 +266,7 @@ const reportTemplate = `<!DOCTYPE html>
                     </div>
                     <div class="summary-card net">
                         <div class="summary-label">Net Change</div>
-                        <div class="summary-value {{if ge .NetChange 0}}positive{{else}}negative{{end}} amount">{{formatAmount .NetChange}}</div>
+                        <div class="summary-value {{if ge .NetChange 0.0}}positive{{else}}negative{{end}} amount">{{formatAmount .NetChange}}</div>
                     </div>
                 </div>
             </div>

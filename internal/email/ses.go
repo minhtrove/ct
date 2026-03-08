@@ -7,7 +7,7 @@ import (
 	"os"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2"
 	"github.com/aws/aws-sdk-go-v2/service/sesv2/types"
 	"github.com/minhtranin/ct/internal/logger"
@@ -79,21 +79,15 @@ func NewSESClient() (*SESClient, error) {
 		}
 	}
 
-	// Load AWS configuration with explicit credentials from environment
-	accessKey := os.Getenv("AWS_ACCESS_KEY_ID")
-	secretKey := os.Getenv("AWS_SECRET_ACCESS_KEY")
-
-	// If credentials are not provided, fail gracefully
-	if accessKey == "" || secretKey == "" {
-		logger.Error("Email", "AWS credentials not found in environment variables - email service disabled")
-		return nil, fmt.Errorf("AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY must be set in environment")
-	}
-
-	// Create AWS config with just the essential settings, bypassing profile loading
-	// which tries to load AWS_DEFAULT_PROFILE from environment
-	cfg := aws.Config{
-		Region:      region,
-		Credentials: credentials.NewStaticCredentialsProvider(accessKey, secretKey, ""),
+	// Load AWS configuration using the default credential chain:
+	// 1. Environment variables (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY) — local dev
+	// 2. EC2 instance profile / IAM role — production on EC2
+	cfg, err := config.LoadDefaultConfig(context.TODO(),
+		config.WithRegion(region),
+	)
+	if err != nil {
+		logger.Error("Email", "Failed to load AWS config - email service disabled")
+		return nil, fmt.Errorf("failed to load AWS config: %w", err)
 	}
 
 	// Load development email override (for testing)

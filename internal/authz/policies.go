@@ -61,17 +61,11 @@ func ResetPolicies() error {
 	return seedPoliciesForce(e)
 }
 
-// syncPolicies ensures the database matches the default policies
-// Adds missing policies and removes policies not in defaults
+// syncPolicies ensures the database has all default policies
+// Only ADDS missing policies - NEVER removes policies from built-in roles
+// This allows custom permission changes to persist across restarts
 func syncPolicies(e *casbin.Enforcer) error {
 	defaults := getDefaultPolicies()
-	defaultSet := make(map[string]bool)
-
-	// Build set of default policies
-	for _, p := range defaults {
-		key := fmt.Sprintf("%s|%s|%s", p[0], p[1], p[2])
-		defaultSet[key] = true
-	}
 
 	// Get current policies
 	current, _ := e.GetPolicy()
@@ -82,9 +76,8 @@ func syncPolicies(e *casbin.Enforcer) error {
 	}
 
 	added := 0
-	removed := 0
 
-	// Add missing policies
+	// Add missing policies only - never remove
 	for _, p := range defaults {
 		key := fmt.Sprintf("%s|%s|%s", p[0], p[1], p[2])
 		if !currentSet[key] {
@@ -99,37 +92,11 @@ func syncPolicies(e *casbin.Enforcer) error {
 		}
 	}
 
-	// Remove policies not in defaults (only for built-in roles)
-	builtInRoles := map[string]bool{
-		RoleDev:        true,
-		RoleAdmin:      true,
-		RoleManager:    true,
-		RoleCEO:        true,
-		RoleSuperAdmin: true,
-	}
-
-	for _, p := range current {
-		// Only remove if it's a built-in role and not in defaults
-		if builtInRoles[p[0]] {
-			key := fmt.Sprintf("%s|%s|%s", p[0], p[1], p[2])
-			if !defaultSet[key] {
-				ok, err := e.RemovePolicy(p)
-				if err != nil {
-					return fmt.Errorf("remove policy %v: %w", p, err)
-				}
-				if ok {
-					fmt.Printf("[Casbin] Removed: %s can %s on %s\n", p[0], p[2], p[1])
-					removed++
-				}
-			}
-		}
-	}
-
-	if added > 0 || removed > 0 {
+	if added > 0 {
 		if err := e.SavePolicy(); err != nil {
 			return fmt.Errorf("save policies: %w", err)
 		}
-		fmt.Printf("[Casbin] Synced policies: %d added, %d removed\n", added, removed)
+		fmt.Printf("[Casbin] Synced policies: %d added (none removed)\n", added)
 	} else {
 		fmt.Println("[Casbin] All policies are up to date")
 	}

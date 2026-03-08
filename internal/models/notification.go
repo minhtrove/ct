@@ -52,51 +52,6 @@ type Notification struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// NotificationPolicy defines which notification types are enabled for each role
-type NotificationPolicy struct {
-	ID               int64     `json:"id"`
-	Role             string    `json:"role"`
-	NotificationType string    `json:"notification_type"`
-	Enabled          bool      `json:"enabled"`
-	CreatedAt        time.Time `json:"created_at"`
-}
-
-// DefaultNotificationPolicies returns the default notification settings for each role
-// This is used to seed the database on first run
-func DefaultNotificationPolicies() []NotificationPolicy {
-	return []NotificationPolicy{
-		// super_admin - all notifications enabled
-		{Role: "super_admin", NotificationType: NotificationTypeBudgetAlert, Enabled: true},
-		{Role: "super_admin", NotificationType: NotificationTypeDailyReport, Enabled: true},
-		{Role: "super_admin", NotificationType: NotificationTypeTransactionCreated, Enabled: true},
-		{Role: "super_admin", NotificationType: NotificationTypeApprovalResult, Enabled: true},
-
-		// ceo - all notifications enabled
-		{Role: "ceo", NotificationType: NotificationTypeBudgetAlert, Enabled: true},
-		{Role: "ceo", NotificationType: NotificationTypeDailyReport, Enabled: true},
-		{Role: "ceo", NotificationType: NotificationTypeTransactionCreated, Enabled: true},
-		{Role: "ceo", NotificationType: NotificationTypeApprovalResult, Enabled: true},
-
-		// manager - all notifications enabled
-		{Role: "manager", NotificationType: NotificationTypeBudgetAlert, Enabled: true},
-		{Role: "manager", NotificationType: NotificationTypeDailyReport, Enabled: true},
-		{Role: "manager", NotificationType: NotificationTypeTransactionCreated, Enabled: true},
-		{Role: "manager", NotificationType: NotificationTypeApprovalResult, Enabled: true},
-
-		// admin - budget_alert, daily_report, approval_result enabled
-		{Role: "admin", NotificationType: NotificationTypeBudgetAlert, Enabled: true},
-		{Role: "admin", NotificationType: NotificationTypeDailyReport, Enabled: true},
-		{Role: "admin", NotificationType: NotificationTypeTransactionCreated, Enabled: false},
-		{Role: "admin", NotificationType: NotificationTypeApprovalResult, Enabled: true},
-
-		// dev - only approval_result enabled
-		{Role: "dev", NotificationType: NotificationTypeBudgetAlert, Enabled: false},
-		{Role: "dev", NotificationType: NotificationTypeDailyReport, Enabled: false},
-		{Role: "dev", NotificationType: NotificationTypeTransactionCreated, Enabled: false},
-		{Role: "dev", NotificationType: NotificationTypeApprovalResult, Enabled: true},
-	}
-}
-
 // NotificationListResult holds paginated notification results
 type NotificationListResult struct {
 	Notifications []Notification `json:"notifications"`

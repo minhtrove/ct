@@ -51,6 +51,7 @@ func registerPages(r fiber.Router) {
 		middleware.RequireAuth(),
 		authz.RequirePermission(authz.ResourceReports, authz.ActionView),
 		page.ReportsPage)
+
 	r.Get("/audit",
 		middleware.RequireAuth(),
 		authz.RequirePermission(authz.ResourceAudit, authz.ActionView),

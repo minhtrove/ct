@@ -87,6 +87,7 @@ var (
 	enforcer     *casbin.Enforcer
 	enforcerOnce sync.Once
 	initErr      error
+	sqlDB        *sql.DB // Store for reloading custom roles
 )
 
 // ModelText is the RBAC model configuration
@@ -108,10 +109,11 @@ m = g(r.sub, p.sub) && keyMatch2(r.obj, p.obj) && r.act == p.act
 `
 
 // InitEnforcer initializes the Casbin enforcer with SQLite database
-func InitEnforcer(sqlDB *sql.DB) error {
+func InitEnforcer(db *sql.DB) error {
+	sqlDB = db // Store for later use in ReloadPolicy
 	enforcerOnce.Do(func() {
 		// Create custom adapter using existing DB connection
-		adapter := NewSQLiteAdapter(sqlDB)
+		adapter := NewSQLiteAdapter(db)
 
 		// Create model from string
 		m, err := model.NewModelFromString(ModelText)
@@ -136,6 +138,12 @@ func InitEnforcer(sqlDB *sql.DB) error {
 			return
 		}
 
+		// Load custom roles from database
+		if err := LoadCustomRolesFromDB(db); err != nil {
+			initErr = fmt.Errorf("load custom roles: %w", err)
+			return
+		}
+
 		enforcer = e
 	})
 
@@ -145,6 +153,28 @@ func InitEnforcer(sqlDB *sql.DB) error {
 // GetEnforcer returns the singleton enforcer instance
 func GetEnforcer() *casbin.Enforcer {
 	return enforcer
+}
+
+// ReloadPolicy reloads policies from the database into the enforcer's memory cache
+// Call this after modifying policies to ensure changes take effect immediately
+func ReloadPolicy() error {
+	if enforcer == nil {
+		return fmt.Errorf("enforcer not initialized")
+	}
+
+	// Reload RBAC policies from casbin_rules table
+	if err := enforcer.LoadPolicy(); err != nil {
+		return fmt.Errorf("failed to load policies: %w", err)
+	}
+
+	// Reload custom roles from custom_roles table
+	if sqlDB != nil {
+		if err := LoadCustomRolesFromDB(sqlDB); err != nil {
+			return fmt.Errorf("failed to reload custom roles: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // Enforce checks if a user has permission to perform an action on a resource
@@ -321,8 +351,29 @@ func GetChildRoles(parentRole string) []string {
 var customRoles = make(map[string]string) // role -> display_name
 var customRolesMu sync.RWMutex
 
+// LoadCustomRolesFromDB loads custom roles from database
+func LoadCustomRolesFromDB(db *sql.DB) error {
+	rows, err := db.Query("SELECT role, display_name FROM custom_roles")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	customRolesMu.Lock()
+	defer customRolesMu.Unlock()
+
+	for rows.Next() {
+		var role, displayName string
+		if err := rows.Scan(&role, &displayName); err != nil {
+			continue
+		}
+		customRoles[role] = displayName
+	}
+	return nil
+}
+
 // AddCustomRole registers a new custom role
-func AddCustomRole(role, displayName string) error {
+func AddCustomRole(db *sql.DB, role, displayName string) error {
 	customRolesMu.Lock()
 	defer customRolesMu.Unlock()
 
@@ -334,17 +385,34 @@ func AddCustomRole(role, displayName string) error {
 		return fmt.Errorf("role %s already exists", role)
 	}
 
+	// Save to database
+	_, err := db.Exec(`
+		INSERT INTO custom_roles (role, display_name, created_at, updated_at)
+		VALUES (?, ?, datetime('now'), datetime('now'))
+	`, role, displayName)
+	if err != nil {
+		return err
+	}
+
 	customRoles[role] = displayName
 	return nil
 }
 
-// RemoveCustomRole removes a custom role
-func RemoveCustomRole(role string) error {
+// RemoveCustomRole removes a custom role from memory, enforcer, and database
+func RemoveCustomRole(db *sql.DB, role string) error {
 	customRolesMu.Lock()
 	defer customRolesMu.Unlock()
 
 	if IsValidRole(role) {
 		return fmt.Errorf("cannot remove built-in role %s", role)
+	}
+
+	// Delete from database first
+	if db != nil {
+		_, err := db.Exec("DELETE FROM custom_roles WHERE role = ?", role)
+		if err != nil {
+			return fmt.Errorf("delete custom role from db: %w", err)
+		}
 	}
 
 	delete(customRoles, role)

@@ -78,7 +78,11 @@ func UpdateRolePermission(c *fiber.Ctx) error {
 		if !removed {
 			return ToastInfo(c, "Info", "Permission was already removed")
 		}
-		return ToastSuccess(c, "Success", "Permission removed")
+		// Reload policy cache so changes take effect immediately
+		if err := authz.ReloadPolicy(); err != nil {
+			return ToastError(c, "Error", "Failed to reload policies: "+err.Error())
+		}
+		return ToastSuccessWithRefresh(c, "Success", "Permission removed")
 	} else {
 		// Permission doesn't exist, add it
 		added, err := authz.AddPolicy(role, req.Resource, req.Action)
@@ -88,7 +92,11 @@ func UpdateRolePermission(c *fiber.Ctx) error {
 		if !added {
 			return ToastInfo(c, "Info", "Permission already exists")
 		}
-		return ToastSuccess(c, "Success", "Permission added")
+		// Reload policy cache so changes take effect immediately
+		if err := authz.ReloadPolicy(); err != nil {
+			return ToastError(c, "Error", "Failed to reload policies: "+err.Error())
+		}
+		return ToastSuccessWithRefresh(c, "Success", "Permission added")
 	}
 }
 
@@ -119,6 +127,11 @@ func DeleteRolePermission(c *fiber.Ctx) error {
 		return ToastInfo(c, "Info", "Permission does not exist")
 	}
 
+	// Reload policy cache so changes take effect immediately
+	if err := authz.ReloadPolicy(); err != nil {
+		return ToastError(c, "Error", "Failed to reload policies: "+err.Error())
+	}
+
 	return ToastSuccess(c, "Success", "Permission removed successfully")
 }
 
@@ -145,7 +158,7 @@ func CreateRole(c *fiber.Ctx) error {
 	}
 
 	// Add the custom role
-	if err := authz.AddCustomRole(req.Role, req.DisplayName); err != nil {
+	if err := authz.AddCustomRole(GetDB(), req.Role, req.DisplayName); err != nil {
 		return ToastError(c, "Error", err.Error())
 	}
 
@@ -154,6 +167,11 @@ func CreateRole(c *fiber.Ctx) error {
 		if _, err := authz.AddGroupingPolicy(req.Role, req.ParentRole); err != nil {
 			return ToastError(c, "Error", "Role created but failed to set parent: "+err.Error())
 		}
+	}
+
+	// Reload policy cache so changes take effect immediately
+	if err := authz.ReloadPolicy(); err != nil {
+		return ToastError(c, "Error", "Failed to reload policies: "+err.Error())
 	}
 
 	return ToastSuccessWithRefresh(c, "Success", "Role '"+req.DisplayName+"' created successfully")
@@ -167,8 +185,13 @@ func DeleteRole(c *fiber.Ctx) error {
 		return ToastError(c, "Error", "Role name is required")
 	}
 
-	if err := authz.RemoveCustomRole(role); err != nil {
+	if err := authz.RemoveCustomRole(GetDB(), role); err != nil {
 		return ToastError(c, "Error", err.Error())
+	}
+
+	// Reload policy cache so changes take effect immediately
+	if err := authz.ReloadPolicy(); err != nil {
+		return ToastError(c, "Error", "Failed to reload policies: "+err.Error())
 	}
 
 	return ToastSuccessWithRefresh(c, "Success", "Role deleted successfully")
@@ -200,6 +223,11 @@ func AddRoleInheritance(c *fiber.Ctx) error {
 		return ToastInfo(c, "Info", "Role inheritance already exists")
 	}
 
+	// Reload policy cache so changes take effect immediately
+	if err := authz.ReloadPolicy(); err != nil {
+		return ToastError(c, "Error", "Failed to reload policies: "+err.Error())
+	}
+
 	return ToastSuccessWithRefresh(c, "Success", req.ChildRole+" now inherits from "+req.ParentRole)
 }
 
@@ -221,6 +249,11 @@ func RemoveRoleInheritance(c *fiber.Ctx) error {
 
 	if !removed {
 		return ToastInfo(c, "Info", "Role inheritance does not exist")
+	}
+
+	// Reload policy cache so changes take effect immediately
+	if err := authz.ReloadPolicy(); err != nil {
+		return ToastError(c, "Error", "Failed to reload policies: "+err.Error())
 	}
 
 	return ToastSuccessWithRefresh(c, "Success", "Role inheritance removed")

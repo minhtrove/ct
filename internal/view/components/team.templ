@@ -8,16 +8,25 @@ import (
 	"github.com/minhtranin/ct/internal/view/shared/table"
 	"github.com/minhtranin/ct/internal/view/shared/button"
 	"github.com/minhtranin/ct/internal/view/shared/dialog"
+	"github.com/minhtranin/ct/internal/view/shared/label"
+	"github.com/minhtranin/ct/internal/view/shared/selectbox"
 )
 
 // TeamData contains data for team page
 type TeamData struct {
-	Users       []models.User
-	CurrentUser *models.User
-	CanEditRoles bool // Whether current user can edit roles (manager, ceo)
+	Users        []models.User
+	CurrentUser  *models.User
+	CanEditRoles bool          // Whether current user can edit roles (manager, ceo)
+	AllRoles     []string     // All available roles (built-in + custom)
+}
+
+// GetAllRoleOptions returns all available roles for dropdowns
+func GetAllRoleOptions() []string {
+	return authz.GetAllRoles()
 }
 
 // RoleOption for dropdown - using new Casbin roles
+// Deprecated: Use GetAllRoleOptions() instead
 var RoleOptions = []string{authz.RoleDev, authz.RoleAdmin, authz.RoleManager, authz.RoleCEO}
 
 templ TeamPage(data TeamData) {
@@ -122,14 +131,17 @@ templ TeamPage(data TeamData) {
 											}
 											<form hx-post={ fmt.Sprintf("/api/users/%d/role", user.ID) } hx-target="#toast-container" hx-swap="innerHTML" class="space-y-4">
 												<div>
-													<label class="block text-sm font-medium text-gray-700 mb-1">New Role</label>
-													<select name="role" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm" required>
-														for _, role := range RoleOptions {
-															<option value={ role } selected?={ role == user.Role }>
-																{ formatRole(role) }
-															</option>
+													@label.Label() { New Role }
+												@selectbox.SelectBox() {
+													@selectbox.Trigger(selectbox.TriggerProps{Name: "role"}) {
+														@selectbox.Value(selectbox.ValueProps{Placeholder: "Select role"})
+													}
+													@selectbox.Content() {
+														for _, role := range GetAllRoleOptions() {
+															@selectbox.Item(selectbox.ItemProps{Value: role, Selected: role == user.Role}) { { formatRole(role) } }
 														}
-													</select>
+													}
+												}
 												</div>
 												@dialog.Footer() {
 													@dialog.Close() {

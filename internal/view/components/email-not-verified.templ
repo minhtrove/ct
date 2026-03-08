@@ -1,5 +1,9 @@
 package view
 
+import (
+	"github.com/minhtranin/ct/internal/view/shared/button"
+)
+
 // EmailNotVerifiedPage shows when user tries to login but email is not verified
 templ EmailNotVerifiedPage(title string, email string) {
 	<div class="min-h-screen flex items-center justify-center px-8 py-12 bg-gradient-to-br from-gray-50 to-gray-100">
@@ -19,14 +23,17 @@ templ EmailNotVerifiedPage(title string, email string) {
 
 				<!-- Resend Code Form -->
 				<div class="space-y-4">
-					<button
-						hx-post={ "/api/auth/resend-verification?email=" + email }
-						hx-target="#resend-message"
-						hx-swap="innerHTML"
-						class="w-full bg-[#5D5CFF] text-white font-medium py-2.5 px-4 rounded-lg hover:bg-[#4B4BDB] transition-colors"
-					>
+					@button.Button(button.Props{
+						Type: "button",
+						Class: "w-full",
+						Attributes: templ.Attributes{
+							"hx-post": "/api/auth/resend-verification?email=" + email,
+							"hx-target": "#resend-message",
+							"hx-swap": "innerHTML",
+						},
+					}) {
 						Resend Verification Code
-					</button>
+					}
 					<div id="resend-message" class="text-sm text-green-600 hidden"></div>
 				</div>
 

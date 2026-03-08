@@ -7,12 +7,17 @@ import (
 	"github.com/minhtranin/ct/internal/view/shared/button"
 	"github.com/minhtranin/ct/internal/view/shared/dialog"
 	"github.com/minhtranin/ct/internal/view/shared/input"
+	"github.com/minhtranin/ct/internal/view/shared/label"
+	"github.com/minhtranin/ct/internal/view/shared/selectbox"
 )
 
 // AccountsData contains data for accounts page
 type AccountsData struct {
 	Accounts     []models.Account
 	TotalBalance float64
+	CanCreate    bool
+	CanUpdate    bool
+	CanDelete    bool
 }
 
 templ AccountsPage(data AccountsData) {
@@ -27,10 +32,12 @@ templ AccountsPage(data AccountsData) {
 					<p class="text-sm text-gray-600">Total Balance</p>
 					<p class="text-2xl font-bold text-gray-900">{ formatMoney(data.TotalBalance) }</p>
 				</div>
-				@dialog.Trigger(dialog.TriggerProps{For: "new-account-dialog"}) {
-					@button.Button(button.Props{Variant: button.VariantDefault}) {
-						<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mr-2"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-						Add Account
+				if data.CanCreate {
+					@dialog.Trigger(dialog.TriggerProps{For: "new-account-dialog"}) {
+						@button.Button(button.Props{Variant: button.VariantDefault}) {
+							<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mr-2"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+							Add Account
+						}
 					}
 				}
 			</div>
@@ -81,23 +88,27 @@ templ AccountsPage(data AccountsData) {
 							}
 							<!-- Actions -->
 							<div class="flex gap-2 pt-3 border-t border-gray-100 mt-2">
-								@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-account-%s", fmt.Sprintf("%d", acc.ID))}) {
-									@button.Button(button.Props{
-										Variant: button.VariantOutline,
-										Size:    button.SizeSm,
-										Class:   "flex-1",
-									}) {
-										<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mr-1"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
-										Edit
+								if data.CanUpdate {
+									@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-account-%s", fmt.Sprintf("%d", acc.ID))}) {
+										@button.Button(button.Props{
+											Variant: button.VariantOutline,
+											Size:    button.SizeSm,
+											Class:   "flex-1",
+										}) {
+											<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mr-1"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+											Edit
+										}
 									}
 								}
-								@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-account-%s", fmt.Sprintf("%d", acc.ID))}) {
-									@button.Button(button.Props{
-										Variant: button.VariantGhost,
-										Size:    button.SizeSm,
-										Class:   "text-red-600 hover:text-red-700 hover:bg-red-50",
-									}) {
-										<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+								if data.CanDelete {
+									@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-account-%s", fmt.Sprintf("%d", acc.ID))}) {
+										@button.Button(button.Props{
+											Variant: button.VariantGhost,
+											Size:    button.SizeSm,
+											Class:   "text-red-600 hover:text-red-700 hover:bg-red-50",
+										}) {
+											<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+										}
 									}
 								}
 							</div>
@@ -116,7 +127,7 @@ templ AccountsPage(data AccountsData) {
 								class="space-y-4"
 							>
 								<div>
-									<label class="block text-sm font-medium text-gray-700 mb-1">Account Name</label>
+									@label.Label() { Account Name }
 									@input.Input(input.Props{
 										Name:  "name",
 										Type:  input.TypeText,
@@ -124,13 +135,18 @@ templ AccountsPage(data AccountsData) {
 									})
 								</div>
 								<div>
-									<label class="block text-sm font-medium text-gray-700 mb-1">Type</label>
-									<select name="type" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm">
-										<option value="bank" selected?={ acc.Type == "bank" }>Bank Account</option>
-										<option value="cash" selected?={ acc.Type == "cash" }>Cash</option>
-										<option value="credit" selected?={ acc.Type == "credit" }>Credit Card</option>
-										<option value="wallet" selected?={ acc.Type == "wallet" }>Investment</option>
-									</select>
+									@label.Label() { Type }
+									@selectbox.SelectBox() {
+									@selectbox.Trigger(selectbox.TriggerProps{Name: "type"}) {
+										@selectbox.Value(selectbox.ValueProps{Placeholder: "Select type"})
+									}
+									@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+										@selectbox.Item(selectbox.ItemProps{Value: "bank", Selected: acc.Type == "bank"}) { Bank Account }
+										@selectbox.Item(selectbox.ItemProps{Value: "cash", Selected: acc.Type == "cash"}) { Cash }
+										@selectbox.Item(selectbox.ItemProps{Value: "credit", Selected: acc.Type == "credit"}) { Credit Card }
+										@selectbox.Item(selectbox.ItemProps{Value: "wallet", Selected: acc.Type == "wallet"}) { Investment }
+									}
+								}
 								</div>
 								@dialog.Footer() {
 									@dialog.Close() {
@@ -183,7 +199,7 @@ templ AccountsPage(data AccountsData) {
 				class="space-y-4"
 			>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Account Name</label>
+					@label.Label() { Account Name }
 					@input.Input(input.Props{
 						Name:        "name",
 						Type:        input.TypeText,
@@ -192,16 +208,21 @@ templ AccountsPage(data AccountsData) {
 					})
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Type</label>
-					<select name="type" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm" required>
-						<option value="bank">Bank Account</option>
-						<option value="cash">Cash</option>
-						<option value="credit">Credit Card</option>
-						<option value="wallet">Investment</option>
-					</select>
+					@label.Label() { Type }
+					@selectbox.SelectBox() {
+					@selectbox.Trigger(selectbox.TriggerProps{Name: "type"}) {
+						@selectbox.Value(selectbox.ValueProps{Placeholder: "Select type"})
+					}
+					@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+						@selectbox.Item(selectbox.ItemProps{Value: "bank"}) { Bank Account }
+						@selectbox.Item(selectbox.ItemProps{Value: "cash"}) { Cash }
+						@selectbox.Item(selectbox.ItemProps{Value: "credit"}) { Credit Card }
+						@selectbox.Item(selectbox.ItemProps{Value: "wallet"}) { Investment }
+					}
+				}
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Account Number (Optional)</label>
+					@label.Label() { Account Number (Optional) }
 					@input.Input(input.Props{
 						Name:        "account_number",
 						Type:        input.TypeText,

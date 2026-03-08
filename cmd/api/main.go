@@ -64,11 +64,6 @@ func main() {
 	// Set notification service for handlers
 	handler.SetNotificationService(notificationService)
 
-	// Seed default notification policies (only runs if no policies exist)
-	if err := notificationService.SeedDefaultPolicies(); err != nil {
-		logger.Warn("Main", "Notification policy seeding warning: "+err.Error())
-	}
-
 	// Initialize and start cron service
 	cronService, err := cron.NewService(database, notificationService)
 	if err != nil {
@@ -80,10 +75,12 @@ func main() {
 		log.Fatalf("Failed to start cron service: %v", err)
 	}
 
+	// Set cron service for handlers
+	handler.SetCronService(cronService)
+
 	// Initialize Fiber app
 	app := fiber.New(fiber.Config{
-		AppName: "CT",
-		// Increase body limit for larger requests
+		AppName:  "CT",
 		BodyLimit: 4 * 1024 * 1024, // 4MB
 	})
 

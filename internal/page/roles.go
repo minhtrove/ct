@@ -5,8 +5,6 @@ import (
 	"github.com/gofiber/fiber/v2"
 
 	"github.com/minhtranin/ct/internal/authz"
-	"github.com/minhtranin/ct/internal/handler"
-	"github.com/minhtranin/ct/internal/models"
 	"github.com/minhtranin/ct/internal/render"
 	view "github.com/minhtranin/ct/internal/view/components"
 	"github.com/minhtranin/ct/internal/view/layouts"
@@ -82,45 +80,12 @@ func RolesPage(f *fiber.Ctx) error {
 	// Check if current user can update roles
 	canUpdateRoles := authz.CanAccess(user.Role, authz.ResourceRoles, authz.ActionUpdate)
 
-	// Get notification policies (only if user can update roles)
-	var notificationPolicies []view.NotificationPolicyData
-	if canUpdateRoles {
-		if svc := handler.GetNotificationService(); svc != nil {
-			// Build notification policies for each role
-			notificationTypes := []string{
-				models.NotificationTypeBudgetAlert,
-				models.NotificationTypeDailyReport,
-				models.NotificationTypeTransactionCreated,
-				models.NotificationTypeApprovalResult,
-			}
-
-			for _, role := range roles {
-				policy := view.NotificationPolicyData{Role: role}
-				for _, notifType := range notificationTypes {
-					enabled := svc.IsNotificationEnabledForRole(role, notifType)
-					switch notifType {
-					case models.NotificationTypeBudgetAlert:
-						policy.BudgetAlert = enabled
-					case models.NotificationTypeDailyReport:
-						policy.DailyReport = enabled
-					case models.NotificationTypeTransactionCreated:
-						policy.TransactionCreated = enabled
-					case models.NotificationTypeApprovalResult:
-						policy.ApprovalResult = enabled
-					}
-				}
-				notificationPolicies = append(notificationPolicies, policy)
-			}
-		}
-	}
-
 	data := view.RolesPageData{
-		Roles:                roleDataList,
-		Resources:            resourceDataList,
-		Actions:              actionDataList,
-		CanUpdateRoles:       canUpdateRoles,
-		Inheritances:         inheritances,
-		NotificationPolicies: notificationPolicies,
+		Roles:          roleDataList,
+		Resources:      resourceDataList,
+		Actions:        actionDataList,
+		CanUpdateRoles: canUpdateRoles,
+		Inheritances:   inheritances,
 	}
 
 	// Check if HTMX request - return only content

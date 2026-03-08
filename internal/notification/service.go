@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/minhtranin/ct/internal/authz"
 	"github.com/minhtranin/ct/internal/logger"
 	"github.com/minhtranin/ct/internal/models"
 )
@@ -209,133 +210,21 @@ func (s *Service) DeleteOldNotifications(retentionDays int) (int64, error) {
 	return result.RowsAffected()
 }
 
-// ==================== Notification Policy Methods ====================
-
-// GetNotificationPolicies retrieves all notification policies
-func (s *Service) GetNotificationPolicies() ([]models.NotificationPolicy, error) {
-	rows, err := s.db.Query(`
-		SELECT id, role, notification_type, enabled, created_at
-		FROM notification_policies
-		ORDER BY role, notification_type
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var policies []models.NotificationPolicy
-	for rows.Next() {
-		var p models.NotificationPolicy
-		var enabled int
-		if err := rows.Scan(&p.ID, &p.Role, &p.NotificationType, &enabled, &p.CreatedAt); err != nil {
-			continue
-		}
-		p.Enabled = enabled == 1
-		policies = append(policies, p)
-	}
-
-	return policies, nil
-}
-
-// GetPoliciesForRole retrieves notification policies for a specific role
-func (s *Service) GetPoliciesForRole(role string) ([]models.NotificationPolicy, error) {
-	rows, err := s.db.Query(`
-		SELECT id, role, notification_type, enabled, created_at
-		FROM notification_policies
-		WHERE role = ?
-		ORDER BY notification_type
-	`, role)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var policies []models.NotificationPolicy
-	for rows.Next() {
-		var p models.NotificationPolicy
-		var enabled int
-		if err := rows.Scan(&p.ID, &p.Role, &p.NotificationType, &enabled, &p.CreatedAt); err != nil {
-			continue
-		}
-		p.Enabled = enabled == 1
-		policies = append(policies, p)
-	}
-
-	return policies, nil
-}
-
 // IsNotificationEnabledForRole checks if a notification type is enabled for a role
+// using the Casbin permission matrix instead of a separate notification_policies table
 func (s *Service) IsNotificationEnabledForRole(role, notificationType string) bool {
-	var enabled int
-	err := s.db.QueryRow(`
-		SELECT enabled FROM notification_policies
-		WHERE role = ? AND notification_type = ?
-	`, role, notificationType).Scan(&enabled)
-
-	if err != nil {
-		// If no policy found, check defaults
-		defaults := models.DefaultNotificationPolicies()
-		for _, p := range defaults {
-			if p.Role == role && p.NotificationType == notificationType {
-				return p.Enabled
-			}
-		}
+	switch notificationType {
+	case models.NotificationTypeBudgetAlert:
+		return authz.CanAccess(role, authz.ResourceBudgets, authz.ActionView)
+	case models.NotificationTypeDailyReport:
+		return authz.CanAccess(role, authz.ResourceReports, authz.ActionView)
+	case models.NotificationTypeTransactionCreated:
+		return authz.CanAccess(role, authz.ResourceApprovals, authz.ActionUpdate)
+	case models.NotificationTypeApprovalResult:
+		return authz.CanAccess(role, authz.ResourceTransactions, authz.ActionView)
+	default:
 		return false
 	}
-
-	return enabled == 1
-}
-
-// UpdateNotificationPolicy updates or creates a notification policy
-func (s *Service) UpdateNotificationPolicy(role, notificationType string, enabled bool) error {
-	enabledInt := 0
-	if enabled {
-		enabledInt = 1
-	}
-
-	// Try update first
-	result, err := s.db.Exec(`
-		UPDATE notification_policies SET enabled = ?
-		WHERE role = ? AND notification_type = ?
-	`, enabledInt, role, notificationType)
-	if err != nil {
-		return err
-	}
-
-	rowsAffected, _ := result.RowsAffected()
-	if rowsAffected == 0 {
-		// Insert new policy
-		_, err = s.db.Exec(`
-			INSERT INTO notification_policies (role, notification_type, enabled, created_at)
-			VALUES (?, ?, ?, ?)
-		`, role, notificationType, enabledInt, time.Now())
-		return err
-	}
-
-	return nil
-}
-
-// SeedDefaultPolicies seeds the default notification policies if they don't exist
-func (s *Service) SeedDefaultPolicies() error {
-	defaults := models.DefaultNotificationPolicies()
-
-	for _, p := range defaults {
-		enabledInt := 0
-		if p.Enabled {
-			enabledInt = 1
-		}
-
-		// Use INSERT OR IGNORE to not overwrite existing policies
-		_, err := s.db.Exec(`
-			INSERT OR IGNORE INTO notification_policies (role, notification_type, enabled, created_at)
-			VALUES (?, ?, ?, ?)
-		`, p.Role, p.NotificationType, enabledInt, time.Now())
-		if err != nil {
-			logger.Error("Notification", "Failed to seed policy: "+err.Error())
-		}
-	}
-
-	return nil
 }
 
 // ==================== Helper Methods for Specific Notification Types ====================
@@ -345,8 +234,8 @@ func (s *Service) NotifyBudgetExceeded(companyID int64, budgetName string, budge
 	title := "Budget Exceeded"
 	message := budgetName + " has exceeded its limit. Spent: $" + formatAmount(spent) + " / Budget: $" + formatAmount(budgetAmount)
 
-	// Notify all roles that have budget_alert enabled
-	for _, role := range []string{"super_admin", "ceo", "manager", "admin", "dev"} {
+	// Notify all roles that have budget_alert enabled (derived from Casbin permissions)
+	for _, role := range authz.GetAllRoles() {
 		s.CreateForRole(companyID, role, title, message, models.NotificationTypeBudgetAlert, link)
 	}
 }
@@ -356,8 +245,8 @@ func (s *Service) NotifyTransactionCreated(companyID int64, creatorName string, 
 	title := "New Transaction"
 	message := creatorName + " created a new " + txnType + " transaction for $" + formatAmount(amount)
 
-	// Notify all roles that have transaction_created enabled
-	for _, role := range []string{"super_admin", "ceo", "manager", "admin", "dev"} {
+	// Notify all roles that have transaction_created enabled (derived from Casbin permissions)
+	for _, role := range authz.GetAllRoles() {
 		s.CreateForRole(companyID, role, title, message, models.NotificationTypeTransactionCreated, link)
 	}
 }
@@ -386,8 +275,8 @@ func (s *Service) NotifyDailyReportReady(companyID int64, reportDate time.Time, 
 	title := "Daily Report Ready"
 	message := "Your daily financial report for " + reportDate.Format("Jan 2, 2006") + " is ready to view."
 
-	// Notify all roles that have daily_report enabled
-	for _, role := range []string{"super_admin", "ceo", "manager", "admin", "dev"} {
+	// Notify all roles that have daily_report enabled (derived from Casbin permissions)
+	for _, role := range authz.GetAllRoles() {
 		s.CreateForRole(companyID, role, title, message, models.NotificationTypeDailyReport, link)
 	}
 }

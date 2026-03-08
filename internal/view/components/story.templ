@@ -27,9 +27,7 @@ templ StoryPage() {
 					<div id="form-message"></div>
 
 					<div class="space-y-2">
-						<label for="title" class="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-							Title
-						</label>
+						@label.Label(label.Props{For: "title"}) { Title }
 						@input.Input(input.Props{
 							ID:          "title",
 							Name:        "title",
@@ -42,9 +40,7 @@ templ StoryPage() {
 					</div>
 
 					<div class="space-y-2">
-						<label for="content" class="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-							Content
-						</label>
+						@label.Label(label.Props{For: "content"}) { Content }
 						<textarea
 							id="content"
 							name="content"
@@ -59,9 +55,7 @@ templ StoryPage() {
 					</div>
 
 					<div class="space-y-2">
-						<label for="tags" class="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-							Tags
-						</label>
+						@label.Label(label.Props{For: "tags"}) { Tags }
 						@input.Input(input.Props{
 							ID:          "tags",
 							Name:        "tags",
@@ -74,9 +68,7 @@ templ StoryPage() {
 					</div>
 
 					<div class="space-y-3">
-						<label class="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-							Visibility
-						</label>
+						@label.Label() { Visibility }
 						<div class="flex flex-col gap-3">
 							<div class="flex items-start gap-3">
 								@radio.Radio(radio.Props{
@@ -117,9 +109,7 @@ templ StoryPage() {
 					</div>
 
 					<div class="space-y-3">
-						<label class="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-							Story Settings
-						</label>
+						@label.Label() { Story Settings }
 						<div class="flex flex-col gap-3">
 							<div class="flex items-start gap-3">
 								@checkbox.Checkbox(checkbox.Props{
@@ -173,9 +163,7 @@ templ StoryPage() {
 					</div>
 
 					<div class="space-y-2">
-						<label for="publish-date" class="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70">
-							Publish Date
-						</label>
+						@label.Label(label.Props{For: "publish-date"}) { Publish Date }
 						@datepicker.DatePicker(datepicker.Props{
 							ID:          "publish-date",
 							Name:        "publish_date",

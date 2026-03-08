@@ -3,11 +3,15 @@ package view
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 	"github.com/minhtranin/ct/internal/models"
 	"github.com/minhtranin/ct/internal/view/shared/card"
 	"github.com/minhtranin/ct/internal/view/shared/table"
 	"github.com/minhtranin/ct/internal/view/shared/button"
+	"github.com/minhtranin/ct/internal/view/shared/label"
 	"github.com/minhtranin/ct/internal/view/shared/pagination"
+	"github.com/minhtranin/ct/internal/view/shared/datepicker"
+	"github.com/minhtranin/ct/internal/view/shared/selectbox"
 )
 
 // AuditData contains data for audit log page
@@ -18,8 +22,10 @@ type AuditData struct {
 	TotalCount   int
 	FilterEntity string
 	FilterAction string
-	FilterFrom   string
-	FilterTo     string
+	FilterFrom     string
+	FilterTo       string
+	FilterFromDate time.Time
+	FilterToDate   time.Time
 }
 
 templ AuditPage(data AuditData) {
@@ -36,34 +42,42 @@ templ AuditPage(data AuditData) {
 			@card.Content() {
 				<form action="/audit" method="GET" class="flex flex-wrap gap-4 items-end">
 					<div class="flex-1 min-w-[150px]">
-						<label class="block text-sm font-medium text-gray-700 mb-1">Entity</label>
-						<select name="entity" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-							<option value="">All Entities</option>
-							<option value="user" selected?={ data.FilterEntity == "user" }>User</option>
-							<option value="account" selected?={ data.FilterEntity == "account" }>Account</option>
-							<option value="transaction" selected?={ data.FilterEntity == "transaction" }>Transaction</option>
-							<option value="category" selected?={ data.FilterEntity == "category" }>Category</option>
-							<option value="budget" selected?={ data.FilterEntity == "budget" }>Budget</option>
-						</select>
+						@label.Label() { Entity }
+						@selectbox.SelectBox() {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: "entity"}) {
+							@selectbox.Value(selectbox.ValueProps{Placeholder: "All Entities"})
+						}
+						@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+							@selectbox.Item(selectbox.ItemProps{Value: "user", Selected: data.FilterEntity == "user"}) { User }
+							@selectbox.Item(selectbox.ItemProps{Value: "account", Selected: data.FilterEntity == "account"}) { Account }
+							@selectbox.Item(selectbox.ItemProps{Value: "transaction", Selected: data.FilterEntity == "transaction"}) { Transaction }
+							@selectbox.Item(selectbox.ItemProps{Value: "category", Selected: data.FilterEntity == "category"}) { Category }
+							@selectbox.Item(selectbox.ItemProps{Value: "budget", Selected: data.FilterEntity == "budget"}) { Budget }
+						}
+					}
 					</div>
 					<div class="flex-1 min-w-[150px]">
-						<label class="block text-sm font-medium text-gray-700 mb-1">Action</label>
-						<select name="action" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-							<option value="">All Actions</option>
-							<option value="create" selected?={ data.FilterAction == "create" }>Created</option>
-							<option value="update" selected?={ data.FilterAction == "update" }>Updated</option>
-							<option value="delete" selected?={ data.FilterAction == "delete" }>Deleted</option>
-							<option value="approve" selected?={ data.FilterAction == "approve" }>Approved</option>
-							<option value="reject" selected?={ data.FilterAction == "reject" }>Rejected</option>
-						</select>
+						@label.Label() { Action }
+						@selectbox.SelectBox() {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: "action"}) {
+							@selectbox.Value(selectbox.ValueProps{Placeholder: "All Actions"})
+						}
+						@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+							@selectbox.Item(selectbox.ItemProps{Value: "create", Selected: data.FilterAction == "create"}) { Created }
+							@selectbox.Item(selectbox.ItemProps{Value: "update", Selected: data.FilterAction == "update"}) { Updated }
+							@selectbox.Item(selectbox.ItemProps{Value: "delete", Selected: data.FilterAction == "delete"}) { Deleted }
+							@selectbox.Item(selectbox.ItemProps{Value: "approve", Selected: data.FilterAction == "approve"}) { Approved }
+							@selectbox.Item(selectbox.ItemProps{Value: "reject", Selected: data.FilterAction == "reject"}) { Rejected }
+						}
+					}
 					</div>
 					<div class="flex-1 min-w-[150px]">
-						<label class="block text-sm font-medium text-gray-700 mb-1">From Date</label>
-						<input type="date" name="from" value={ data.FilterFrom } class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"/>
+						@label.Label() { From Date }
+						@datepicker.DatePicker(datepicker.Props{Name: "from", Value: data.FilterFromDate, Placeholder: "From date"})
 					</div>
 					<div class="flex-1 min-w-[150px]">
-						<label class="block text-sm font-medium text-gray-700 mb-1">To Date</label>
-						<input type="date" name="to" value={ data.FilterTo } class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"/>
+						@label.Label() { To Date }
+						@datepicker.DatePicker(datepicker.Props{Name: "to", Value: data.FilterToDate, Placeholder: "To date"})
 					</div>
 					<div class="flex gap-2">
 						@button.Button(button.Props{Type: "submit", Variant: button.VariantOutline}) {

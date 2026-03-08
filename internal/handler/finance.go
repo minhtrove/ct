@@ -103,13 +103,18 @@ func CreateAccount(c *fiber.Ctx) error {
 	}
 
 	// Create account (currency is always VND)
+	// Use COALESCE to handle NULL company_id - default to 1 for single-company app
 	now := time.Now()
 	database := GetDB()
+	companyID := user.CompanyID
+	if companyID == 0 {
+		companyID = 1 // Default company for single-company app
+	}
 
 	result, err := database.Exec(`
 		INSERT INTO accounts (name, type, currency, account_number, description, balance, company_id, is_active, created_at, updated_at)
 		VALUES (?, ?, 'VND', ?, ?, 0, ?, 1, ?, ?)
-	`, name, accountType, accountNumber, description, user.CompanyID, now, now)
+	`, name, accountType, accountNumber, description, companyID, now, now)
 	if err != nil {
 		if IsHTMXRequest(c) {
 			return ToastError(c, "Error", "Failed to create account")

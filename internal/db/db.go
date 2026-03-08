@@ -195,6 +195,14 @@ func createTables(db *sql.DB) error {
 		v5 TEXT DEFAULT ''
 	);
 
+	-- custom_roles table for persistent custom role definitions
+	CREATE TABLE IF NOT EXISTS custom_roles (
+		role TEXT PRIMARY KEY,
+		display_name TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
 	-- notifications table for in-app notifications
 	CREATE TABLE IF NOT EXISTS notifications (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -208,16 +216,6 @@ func createTables(db *sql.DB) error {
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 
-	-- notification_policies table for role-based notification settings
-	CREATE TABLE IF NOT EXISTS notification_policies (
-		id INTEGER PRIMARY KEY AUTOINCREMENT,
-		role TEXT NOT NULL,
-		notification_type TEXT NOT NULL,
-		enabled INTEGER DEFAULT 1,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-		UNIQUE(role, notification_type)
-	);
-
 	-- Create indexes for better query performance
 	CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 	CREATE INDEX IF NOT EXISTS idx_users_company_id ON users(company_id);
@@ -229,7 +227,6 @@ func createTables(db *sql.DB) error {
 	CREATE INDEX IF NOT EXISTS idx_audit_logs_company_id ON audit_logs(company_id);
 	CREATE INDEX IF NOT EXISTS idx_casbin_rules_ptype ON casbin_rules(ptype);
 	CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, is_read, created_at DESC);
-	CREATE INDEX IF NOT EXISTS idx_notification_policies_role ON notification_policies(role);
 	`
 
 	_, err := db.Exec(schema)

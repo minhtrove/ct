@@ -12,6 +12,7 @@ import (
 	"github.com/minhtranin/ct/internal/view/shared/calendar"
 	"github.com/minhtranin/ct/internal/view/shared/checkbox"
 	"github.com/minhtranin/ct/internal/view/shared/chart"
+	"github.com/minhtranin/ct/internal/view/shared/selectbox"
 	"github.com/minhtranin/ct/internal/view/shared/notification"
 )
 
@@ -31,9 +32,18 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 			@calendar.Script()
 			@checkbox.Script()
 			@chart.Script()
+			@selectbox.Script()
 			<script>
 				// Debug user role
 				console.log('User role:', '{ userRole }');
+
+				// Handle calendar date selection for datepicker forms
+				document.addEventListener('calendar-date-selected', function(e) {
+					var form = document.getElementById('date-filter-form');
+					if (form) {
+						form.requestSubmit();
+					}
+				});
 
 				// Reinitialize components after HTMX content swaps
 				document.body.addEventListener('htmx:afterSwap', function(evt) {
@@ -119,8 +129,12 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 						}
 					}
 					@sidebar.Content() {
-						// Main Menu Group - show if user has access to dashboard
-						if authz.CanAccess(userRole, authz.ResourceDashboard, authz.ActionView) {
+						// Main Menu Group - show if user has access to dashboard, transactions, approvals, reports, or audit log
+						if authz.CanAccess(userRole, authz.ResourceDashboard, authz.ActionView) ||
+						   authz.CanAccess(userRole, authz.ResourceTransactions, authz.ActionView) ||
+						   authz.CanAccess(userRole, authz.ResourceApprovals, authz.ActionView) ||
+						   authz.CanAccess(userRole, authz.ResourceReports, authz.ActionView) ||
+						   authz.CanAccess(userRole, authz.ResourceAudit, authz.ActionView) {
 							@sidebar.Group() {
 								@sidebar.GroupLabel(sidebar.GroupLabelProps{
 									Attributes: templ.Attributes{"class": "!text-white/80"},
@@ -128,6 +142,8 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 									Main
 								}
 								@sidebar.Menu() {
+								// Dashboard
+								if authz.CanAccess(userRole, authz.ResourceDashboard, authz.ActionView) {
 									@sidebar.MenuItem() {
 										@sidebar.MenuButton(sidebar.MenuButtonProps{
 											Href:     "/dashboard",
@@ -141,6 +157,7 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 											<span>Dashboard</span>
 										}
 									}
+								}
 
 									// Transactions
 									if authz.CanAccess(userRole, authz.ResourceTransactions, authz.ActionView) {

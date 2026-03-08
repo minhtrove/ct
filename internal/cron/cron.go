@@ -9,7 +9,6 @@ import (
 
 	"github.com/minhtranin/ct/internal/logger"
 	"github.com/minhtranin/ct/internal/notification"
-	"github.com/minhtranin/ct/internal/report"
 )
 
 // Service manages scheduled jobs
@@ -17,7 +16,6 @@ type Service struct {
 	scheduler           gocron.Scheduler
 	db                  *sql.DB
 	notificationService *notification.Service
-	reportGenerator     *report.Generator
 }
 
 // NewService creates a new cron service
@@ -31,7 +29,6 @@ func NewService(db *sql.DB, notificationService *notification.Service) (*Service
 		scheduler:           scheduler,
 		db:                  db,
 		notificationService: notificationService,
-		reportGenerator:     report.NewGenerator(db),
 	}, nil
 }
 
@@ -84,7 +81,7 @@ func (s *Service) generateDailyReports() {
 	defer rows.Close()
 
 	today := time.Now()
-	generatedCount := 0
+	notifiedCount := 0
 
 	for rows.Next() {
 		var companyID int64
@@ -92,22 +89,17 @@ func (s *Service) generateDailyReports() {
 			continue
 		}
 
-		// Generate report for this company
-		_, reportPath, err := s.reportGenerator.GenerateDailyReport(companyID, today)
-		if err != nil {
-			logger.Error("Cron", "Failed to generate report for company "+string(rune(companyID))+": "+err.Error())
-			continue
+		// Send notification to users about the daily report
+		// Link to reports page with date filter
+		if s.notificationService != nil {
+			pageURL := "/reports?date=" + today.Format("2006-01-02")
+			s.notificationService.NotifyDailyReportReady(companyID, today, pageURL)
 		}
 
-		// Send notification to users about the report
-		if s.notificationService != nil && reportPath != "" {
-			s.notificationService.NotifyDailyReportReady(companyID, today, reportPath)
-		}
-
-		generatedCount++
+		notifiedCount++
 	}
 
-	logger.Info("Cron", "Daily report generation complete. Generated "+string(rune('0'+generatedCount))+" reports.")
+	logger.Info("Cron", "Daily report notification complete. Notified "+string(rune('0'+notifiedCount))+" companies.")
 }
 
 // cleanupOldNotifications removes notifications older than 30 days

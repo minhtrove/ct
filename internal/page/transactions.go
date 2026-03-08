@@ -157,18 +157,35 @@ func TransactionsPage(c *fiber.Ctx) error {
 		}
 	}
 
+	// Parse filter dates for datepicker
+	var filterFromDate, filterToDate time.Time
+	if fromStr := c.Query("from"); fromStr != "" {
+		if t, err := time.Parse("2006-01-02", fromStr); err == nil {
+			filterFromDate = t
+		}
+	}
+	if toStr := c.Query("to"); toStr != "" {
+		if t, err := time.Parse("2006-01-02", toStr); err == nil {
+			filterToDate = t
+		}
+	}
+
 	data := view.TransactionsData{
-		Transactions: transactions,
-		Accounts:     accounts,
-		Categories:   categories,
-		CurrentPage:  page,
-		TotalPages:   totalPages,
-		TotalCount:   totalCount,
-		FilterType:   c.Query("type"),
-		FilterStatus: c.Query("status"),
-		FilterFrom:   c.Query("from"),
-		FilterTo:     c.Query("to"),
+		Transactions:   transactions,
+		Accounts:       accounts,
+		Categories:     categories,
+		CurrentPage:    page,
+		TotalPages:     totalPages,
+		TotalCount:     totalCount,
+		FilterType:     c.Query("type"),
+		FilterStatus:   c.Query("status"),
+		FilterFrom:     c.Query("from"),
+		FilterTo:       c.Query("to"),
+		FilterFromDate: filterFromDate,
+		FilterToDate:   filterToDate,
 		CanCreate:    authz.CanAccess(user.Role, authz.ResourceTransactions, authz.ActionCreate),
+		CanUpdate:    authz.CanAccess(user.Role, authz.ResourceTransactions, authz.ActionUpdate),
+		CanDelete:    authz.CanAccess(user.Role, authz.ResourceTransactions, authz.ActionDelete),
 	}
 
 	if isHTMXRequest(c) {
@@ -218,6 +235,9 @@ func AccountsPage(c *fiber.Ctx) error {
 	data := view.AccountsData{
 		Accounts:     accounts,
 		TotalBalance: totalBalance,
+		CanCreate:    authz.CanAccess(user.Role, authz.ResourceAccounts, authz.ActionCreate),
+		CanUpdate:    authz.CanAccess(user.Role, authz.ResourceAccounts, authz.ActionUpdate),
+		CanDelete:    authz.CanAccess(user.Role, authz.ResourceAccounts, authz.ActionDelete),
 	}
 
 	if isHTMXRequest(c) {
@@ -266,6 +286,9 @@ func CategoriesPage(c *fiber.Ctx) error {
 	data := view.CategoriesData{
 		IncomeCategories:  incomeCategories,
 		ExpenseCategories: expenseCategories,
+		CanCreate:         authz.CanAccess(user.Role, authz.ResourceCategories, authz.ActionCreate),
+		CanUpdate:         authz.CanAccess(user.Role, authz.ResourceCategories, authz.ActionUpdate),
+		CanDelete:         authz.CanAccess(user.Role, authz.ResourceCategories, authz.ActionDelete),
 	}
 
 	if isHTMXRequest(c) {
@@ -324,6 +347,9 @@ func BudgetsPage(c *fiber.Ctx) error {
 	data := view.BudgetsData{
 		Budgets:    budgets,
 		Categories: categories,
+		CanCreate:  authz.CanAccess(user.Role, authz.ResourceBudgets, authz.ActionCreate),
+		CanUpdate:  authz.CanAccess(user.Role, authz.ResourceBudgets, authz.ActionUpdate),
+		CanDelete:  authz.CanAccess(user.Role, authz.ResourceBudgets, authz.ActionDelete),
 	}
 
 	if isHTMXRequest(c) {
@@ -345,16 +371,37 @@ func ReportsPage(c *fiber.Ctx) error {
 		return c.Redirect("/dashboard")
 	}
 
+	// Get date filter from query param
+	dateStr := c.Query("date")
+	var startDate, endDate time.Time
+	var periodLabel string
+
+	if dateStr != "" {
+		// Filter by specific date
+		startDate, err = time.Parse("2006-01-02", dateStr)
+		if err != nil {
+			startDate = time.Now()
+		}
+		endDate = startDate.Add(24 * time.Hour)
+		periodLabel = startDate.Format("Jan 2, 2006")
+	} else {
+		// Default: show today
+		startDate = time.Now().Truncate(24 * time.Hour)
+		endDate = startDate.Add(24 * time.Hour)
+		periodLabel = startDate.Format("Jan 2, 2006")
+	}
+
 	db := handler.GetDB()
 
-	// Fetch approved transactions
+	// Fetch approved transactions with date filter
 	var transactions []models.Transaction
 	txnRows, err := db.Query(`
 		SELECT id, type, amount, currency, description, from_account_id, to_account_id, category_id,
 			   status, created_by_id, created_by_name, approved_by_id, rejection_reason, company_id,
 			   transaction_date, approved_at, created_at, updated_at
 		FROM transactions WHERE company_id = ? AND status = 'approved'
-	`, user.CompanyID)
+		AND transaction_date BETWEEN ? AND ?
+	`, user.CompanyID, startDate.Format("2006-01-02 00:00:00"), endDate.Format("2006-01-02 23:59:59"))
 	if err == nil {
 		defer txnRows.Close()
 		for txnRows.Next() {
@@ -382,6 +429,35 @@ func ReportsPage(c *fiber.Ctx) error {
 				txn.ApprovedAt = approvedAt.Time
 			}
 			transactions = append(transactions, txn)
+		}
+	}
+
+	// Fetch status counts for all transactions (not just approved) in date range
+	var approvedCount, rejectedCount, pendingCount int
+	var approvedAmount, rejectedAmount, pendingAmount float64
+	statusRows, err := db.Query(`
+		SELECT status, COUNT(*), COALESCE(SUM(amount), 0)
+		FROM transactions WHERE company_id = ? AND transaction_date BETWEEN ? AND ?
+		GROUP BY status
+	`, user.CompanyID, startDate.Format("2006-01-02 00:00:00"), endDate.Format("2006-01-02 23:59:59"))
+	if err == nil {
+		defer statusRows.Close()
+		for statusRows.Next() {
+			var status string
+			var count int
+			var amount float64
+			statusRows.Scan(&status, &count, &amount)
+			switch status {
+			case "approved":
+				approvedCount = count
+				approvedAmount = amount
+			case "rejected":
+				rejectedCount = count
+				rejectedAmount = amount
+			case "pending":
+				pendingCount = count
+				pendingAmount = amount
+			}
 		}
 	}
 
@@ -473,7 +549,14 @@ func ReportsPage(c *fiber.Ctx) error {
 		TotalIncome:       totalIncome,
 		TotalExpense:      totalExpense,
 		NetProfit:         totalIncome - totalExpense,
-		PeriodLabel:       "All Time",
+		ApprovedCount:     approvedCount,
+		ApprovedAmount:    approvedAmount,
+		RejectedCount:     rejectedCount,
+		RejectedAmount:    rejectedAmount,
+		PendingCount:      pendingCount,
+		PendingAmount:     pendingAmount,
+		PeriodLabel:       periodLabel,
+		SelectedDate:      startDate,
 		IncomeByCategory:  incomeCatData,
 		ExpenseByCategory: expenseCatData,
 		MonthlyData:       monthlyDataSlice,
@@ -575,15 +658,30 @@ func AuditPage(c *fiber.Ctx) error {
 		}
 	}
 
+	// Parse filter dates for datepicker
+	var auditFilterFromDate, auditFilterToDate time.Time
+	if fromStr := c.Query("from"); fromStr != "" {
+		if t, err := time.Parse("2006-01-02", fromStr); err == nil {
+			auditFilterFromDate = t
+		}
+	}
+	if toStr := c.Query("to"); toStr != "" {
+		if t, err := time.Parse("2006-01-02", toStr); err == nil {
+			auditFilterToDate = t
+		}
+	}
+
 	data := view.AuditData{
-		Logs:         logs,
-		CurrentPage:  page,
-		TotalPages:   totalPages,
-		TotalCount:   totalCount,
-		FilterEntity: c.Query("entity"),
-		FilterAction: c.Query("action"),
-		FilterFrom:   c.Query("from"),
-		FilterTo:     c.Query("to"),
+		Logs:           logs,
+		CurrentPage:    page,
+		TotalPages:     totalPages,
+		TotalCount:     totalCount,
+		FilterEntity:   c.Query("entity"),
+		FilterAction:   c.Query("action"),
+		FilterFrom:     c.Query("from"),
+		FilterTo:       c.Query("to"),
+		FilterFromDate: auditFilterFromDate,
+		FilterToDate:   auditFilterToDate,
 	}
 
 	if isHTMXRequest(c) {
@@ -666,6 +764,8 @@ func ApprovalsPage(c *fiber.Ctx) error {
 	data := view.ApprovalsData{
 		PendingTransactions: pendingTransactions,
 		Accounts:            accounts,
+		CanApprove:          authz.CanAccess(user.Role, authz.ResourceApprovals, authz.ActionUpdate),
+		CanReject:           authz.CanAccess(user.Role, authz.ResourceApprovals, authz.ActionUpdate),
 	}
 
 	if isHTMXRequest(c) {
@@ -711,13 +811,25 @@ func TeamPage(c *fiber.Ctx) error {
 	db := handler.GetDB()
 
 	// Fetch all users in company
+	// When company_id is 0 (unset), show all users (single-tenant / pre-company mode)
+	// Otherwise show users in the same company or with NULL company_id
 	var users []models.User
-	rows, err := db.Query(`
-		SELECT id, email, password_hash, name, role, company_id, avatar_file_id,
-			   email_verified, verify_token, verify_expires_at, last_email_sent_at,
-			   reset_token, reset_expires_at, last_login_at, created_at, updated_at
-		FROM users WHERE company_id = ?
-	`, user.CompanyID)
+	var rows *sql.Rows
+	if user.CompanyID == 0 {
+		rows, err = db.Query(`
+			SELECT id, email, password_hash, name, role, company_id, avatar_file_id,
+				   email_verified, verify_token, verify_expires_at, last_email_sent_at,
+				   reset_token, reset_expires_at, last_login_at, created_at, updated_at
+			FROM users
+		`)
+	} else {
+		rows, err = db.Query(`
+			SELECT id, email, password_hash, name, role, company_id, avatar_file_id,
+				   email_verified, verify_token, verify_expires_at, last_email_sent_at,
+				   reset_token, reset_expires_at, last_login_at, created_at, updated_at
+			FROM users WHERE company_id = ? OR company_id IS NULL
+		`, user.CompanyID)
+	}
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -750,6 +862,7 @@ func TeamPage(c *fiber.Ctx) error {
 		Users:        users,
 		CurrentUser:  user,
 		CanEditRoles: authz.CanAccess(user.Role, authz.ResourceTeam, authz.ActionUpdate),
+		AllRoles:     authz.GetAllRoles(),
 	}
 
 	if isHTMXRequest(c) {

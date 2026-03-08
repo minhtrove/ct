@@ -135,49 +135,6 @@ func DeleteNotification(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"success": true})
 }
 
-// ==================== Notification Policy Handlers ====================
-
-// GetNotificationPolicies handles GET /api/notification-policies
-// Returns all notification policies (super_admin only)
-func GetNotificationPolicies(c *fiber.Ctx) error {
-	policies, err := notificationService.GetNotificationPolicies()
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to get policies"})
-	}
-
-	return c.JSON(fiber.Map{"policies": policies})
-}
-
-// UpdateNotificationPolicy handles POST /api/notification-policies
-// Updates a notification policy (super_admin only)
-func UpdateNotificationPolicy(c *fiber.Ctx) error {
-	role := c.FormValue("role")
-	notificationType := c.FormValue("notification_type")
-	enabledStr := c.FormValue("enabled")
-
-	if role == "" || notificationType == "" {
-		if IsHTMXRequest(c) {
-			return ToastError(c, "Validation Error", "Role and notification type are required")
-		}
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Role and notification type are required"})
-	}
-
-	enabled := enabledStr == "true" || enabledStr == "1" || enabledStr == "on"
-
-	if err := notificationService.UpdateNotificationPolicy(role, notificationType, enabled); err != nil {
-		if IsHTMXRequest(c) {
-			return ToastError(c, "Error", "Failed to update policy")
-		}
-		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to update policy"})
-	}
-
-	if IsHTMXRequest(c) {
-		return ToastSuccess(c, "Success", "Notification policy updated")
-	}
-
-	return c.JSON(fiber.Map{"success": true})
-}
-
 // timeAgo returns a human-readable relative time string
 func timeAgo(t time.Time) string {
 	now := time.Now()
