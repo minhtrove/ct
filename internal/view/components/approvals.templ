@@ -7,12 +7,15 @@ import (
 	"github.com/minhtranin/ct/internal/view/shared/button"
 	"github.com/minhtranin/ct/internal/view/shared/dialog"
 	"github.com/minhtranin/ct/internal/view/shared/input"
+	"github.com/minhtranin/ct/internal/view/shared/label"
 )
 
 // ApprovalsData contains data for approvals page
 type ApprovalsData struct {
 	PendingTransactions []models.Transaction
 	Accounts            []models.Account
+	CanApprove          bool
+	CanReject           bool
 }
 
 templ ApprovalsPage(data ApprovalsData) {
@@ -69,26 +72,32 @@ templ ApprovalsPage(data ApprovalsData) {
 										</p>
 										<p class="text-sm text-gray-500 capitalize">{ string(txn.Type) }</p>
 									</div>
-									<div class="flex gap-2">
-										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("reject-%s", txn.ID.Hex())}) {
-											@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm}) {
-												<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mr-1"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
-												Reject
+									if data.CanApprove || data.CanReject {
+										<div class="flex gap-2">
+											if data.CanReject {
+												@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("reject-%s", fmt.Sprintf("%d", txn.ID))}) {
+													@button.Button(button.Props{Variant: button.VariantOutline, Size: button.SizeSm}) {
+														<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mr-1"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+														Reject
+													}
+												}
 											}
-										}
-										<form action={ templ.SafeURL(fmt.Sprintf("/api/transactions/%s/approve", txn.ID.Hex())) } method="POST">
-											@button.Button(button.Props{Type: "submit", Variant: button.VariantDefault, Size: button.SizeSm}) {
-												<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mr-1"><polyline points="20 6 9 17 4 12"/></svg>
-												Approve
+											if data.CanApprove {
+												<form hx-post={ fmt.Sprintf("/api/transactions/%d/approve", txn.ID) } hx-target="#toast-container" hx-swap="innerHTML">
+													@button.Button(button.Props{Type: "submit", Variant: button.VariantDefault, Size: button.SizeSm}) {
+														<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mr-1"><polyline points="20 6 9 17 4 12"/></svg>
+														Approve
+													}
+												</form>
 											}
-										</form>
-									</div>
+										</div>
+									}
 								</div>
 							</div>
 						}
 					}
 					<!-- Reject Dialog -->
-					@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("reject-%s", txn.ID.Hex())}) {
+					@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("reject-%s", fmt.Sprintf("%d", txn.ID))}) {
 						@dialog.Content(dialog.ContentProps{Class: "max-w-md"}) {
 							@dialog.Header() {
 								@dialog.Title() { Reject Transaction }
@@ -96,9 +105,9 @@ templ ApprovalsPage(data ApprovalsData) {
 									Please provide a reason for rejecting this transaction
 								}
 							}
-							<form action={ templ.SafeURL(fmt.Sprintf("/api/transactions/%s/reject", txn.ID.Hex())) } method="POST" class="space-y-4">
+							<form hx-post={ fmt.Sprintf("/api/transactions/%d/reject", txn.ID) } hx-target="#toast-container" hx-swap="innerHTML" class="space-y-4">
 								<div>
-									<label class="block text-sm font-medium text-gray-700 mb-1">Reason</label>
+									@label.Label() { Reason }
 									@input.Input(input.Props{
 										Name:        "reason",
 										Type:        input.TypeText,
@@ -121,4 +130,21 @@ templ ApprovalsPage(data ApprovalsData) {
 			</div>
 		}
 	</div>
+
+	<!-- Handle closeDialogAndRefresh event for HTMX -->
+	<script>
+		document.body.addEventListener('closeDialogAndRefresh', function() {
+			if (window.tui && window.tui.dialog) {
+				document.querySelectorAll('[data-tui-dialog-content][data-tui-dialog-open="true"]').forEach(function(dialog) {
+					var instanceId = dialog.getAttribute('data-dialog-instance');
+					if (instanceId) {
+						window.tui.dialog.close(instanceId);
+					}
+				});
+			}
+			setTimeout(function() {
+				window.location.reload();
+			}, 1000);
+		});
+	</script>
 }

@@ -2,7 +2,7 @@ package router
 
 import (
 	"github.com/gofiber/fiber/v2"
-	"github.com/minhtranin/ct/internal/auth"
+	"github.com/minhtranin/ct/internal/authz"
 	"github.com/minhtranin/ct/internal/middleware"
 	"github.com/minhtranin/ct/internal/page"
 )
@@ -17,32 +17,73 @@ func registerPages(r fiber.Router) {
 	r.Get("/reset-password", page.ResetPassword)
 	r.Get("/logout", page.Logout)
 
-	// Protected pages - apply RequireAuth individually to avoid catching API routes
-	// Dashboard (all authenticated users)
-	r.Get("/dashboard", middleware.RequireAuth(), page.Dashboard)
+	// Protected pages - apply RequireAuth + Casbin authorization
 
-	// Access Denied page
+	// Dashboard (all authenticated users with dashboard view permission)
+	r.Get("/dashboard",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceDashboard, authz.ActionView),
+		page.Dashboard)
+
+	// Access Denied page (all authenticated users)
 	r.Get("/access-denied", middleware.RequireAuth(), page.AccessDenied)
 
-	// Storybook (developer only)
-	r.Get("/story", middleware.RequireAuth(), middleware.RequirePermission(auth.IsDeveloper), page.Story)
+	// Developer Tools / Storybook
+	r.Get("/story",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceStory, authz.ActionView),
+		page.Story)
 
-	// Income & Expense Management pages
-	r.Get("/transactions", middleware.RequireAuth(), middleware.RequireRole(auth.RoleLevel[auth.RoleEmployee]), page.TransactionsPage)
+	// Transactions page
+	r.Get("/transactions",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceTransactions, authz.ActionView),
+		page.TransactionsPage)
 
-	// Approval pages (holder+)
-	r.Get("/approvals", middleware.RequireAuth(), middleware.RequireRole(auth.RoleLevel[auth.RoleHolder]), page.ApprovalsPage)
+	// Approval pages
+	r.Get("/approvals",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceApprovals, authz.ActionView),
+		page.ApprovalsPage)
 
-	// Reporting pages (accountant+)
-	r.Get("/reports", middleware.RequireAuth(), middleware.RequireRole(auth.RoleLevel[auth.RoleAccountant]), page.ReportsPage)
-	r.Get("/audit", middleware.RequireAuth(), middleware.RequireRole(auth.RoleLevel[auth.RoleAccountant]), page.AuditPage)
+	// Reporting pages
+	r.Get("/reports",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceReports, authz.ActionView),
+		page.ReportsPage)
 
-	// Management pages (admin+)
-	r.Get("/accounts", middleware.RequireAuth(), middleware.RequireRole(auth.RoleLevel[auth.RoleAdmin]), page.AccountsPage)
-	r.Get("/categories", middleware.RequireAuth(), middleware.RequireRole(auth.RoleLevel[auth.RoleAdmin]), page.CategoriesPage)
-	r.Get("/budgets", middleware.RequireAuth(), middleware.RequireRole(auth.RoleLevel[auth.RoleAdmin]), page.BudgetsPage)
-	r.Get("/settings", middleware.RequireAuth(), middleware.RequireRole(auth.RoleLevel[auth.RoleAdmin]), page.SettingsPage)
+	r.Get("/audit",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceAudit, authz.ActionView),
+		page.AuditPage)
 
-	// Team page - employee+
-	r.Get("/team", middleware.RequireAuth(), page.TeamPage)
+	// Management pages
+	r.Get("/accounts",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceAccounts, authz.ActionView),
+		page.AccountsPage)
+	r.Get("/categories",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceCategories, authz.ActionView),
+		page.CategoriesPage)
+	r.Get("/budgets",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceBudgets, authz.ActionView),
+		page.BudgetsPage)
+	r.Get("/settings",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceSettings, authz.ActionView),
+		page.SettingsPage)
+
+	// Team page
+	r.Get("/team",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceTeam, authz.ActionView),
+		page.TeamPage)
+
+	// Roles management page
+	r.Get("/roles",
+		middleware.RequireAuth(),
+		authz.RequirePermission(authz.ResourceRoles, authz.ActionView),
+		page.RolesPage)
 }

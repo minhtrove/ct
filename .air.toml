@@ -9,8 +9,8 @@ tmp_dir = "tmp"
   bin = "./tmp/main"
   # cmd = "go build -o ./tmp/main ./cmd/api/main.go"
   cmd = """
-  templ generate && \
-  tailwindcss -i ./input.css -o ./static/output.css && \
+  ~/go/bin/templ generate && \
+  pnpm exec tailwindcss -i ./input.css -o ./static/output.css && \
   go build -o ./tmp/main ./cmd/api/main.go
   """
   delay = 300

@@ -1,0 +1,233 @@
+// Package notification provides notification UI components
+package notification
+
+import (
+	"github.com/minhtranin/ct/internal/view/shared/popover"
+	"github.com/minhtranin/ct/internal/view/utils"
+	"strconv"
+)
+
+// BellProps configures the notification bell component
+type BellProps struct {
+	UnreadCount int
+	UserID      int64
+}
+
+// NotificationItem represents a single notification for display
+type NotificationItem struct {
+	ID        int64
+	Title     string
+	Message   string
+	Type      string
+	Link      string
+	IsRead    bool
+	TimeAgo   string
+}
+
+// BellDropdownProps configures the notification dropdown
+type BellDropdownProps struct {
+	Notifications []NotificationItem
+	UnreadCount   int
+	HasMore       bool
+	Page          int
+}
+
+// Bell renders the notification bell icon with unread count badge
+templ Bell(props BellProps) {
+	<div class="relative">
+		@popover.Trigger(popover.TriggerProps{
+			For: "notification-dropdown",
+			TriggerType: popover.TriggerTypeClick,
+		}) {
+			<button 
+				type="button"
+				class="relative p-2 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-full transition-colors"
+				aria-label="Notifications"
+				hx-get="/api/notifications?page=1&page_size=10"
+				hx-target="#notification-list"
+				hx-trigger="click"
+				hx-swap="innerHTML"
+			>
+				<!-- Bell Icon -->
+				<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
+					<path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+				</svg>
+				<!-- Unread Badge -->
+				if props.UnreadCount > 0 {
+					<span 
+						id="notification-badge"
+						class="absolute -top-0.5 -right-0.5 flex items-center justify-center min-w-[18px] h-[18px] px-1 text-xs font-medium text-white bg-red-500 rounded-full"
+					>
+						if props.UnreadCount > 99 {
+							99+
+						} else {
+							{ strconv.Itoa(props.UnreadCount) }
+						}
+					</span>
+				}
+			</button>
+		}
+
+		@popover.Content(popover.ContentProps{
+			ID:        "notification-dropdown",
+			Placement: popover.PlacementBottomEnd,
+			Class:     "w-80 max-h-[480px] overflow-hidden",
+		}) {
+			<!-- Header -->
+			<div class="flex items-center justify-between px-4 py-3 border-b">
+				<h3 class="text-sm font-semibold text-gray-900">Notifications</h3>
+				<button
+					type="button"
+					class="text-xs text-primary hover:underline"
+					hx-post="/api/notifications/read-all"
+					hx-swap="none"
+					hx-on::after-request="document.getElementById('notification-badge')?.remove(); document.querySelectorAll('[data-notification-unread]').forEach(el => el.removeAttribute('data-notification-unread'))"
+				>
+					Mark all as read
+				</button>
+			</div>
+			<!-- Notification List -->
+			<div id="notification-list" class="overflow-y-auto max-h-[400px]">
+				<!-- Content loaded via HTMX -->
+				<div class="flex items-center justify-center py-8">
+					<div class="animate-spin rounded-full h-6 w-6 border-b-2 border-primary"></div>
+				</div>
+			</div>
+		}
+	</div>
+}
+
+// NotificationList renders the list of notifications (for HTMX partial)
+templ NotificationList(props BellDropdownProps) {
+	if len(props.Notifications) == 0 {
+		<div class="flex flex-col items-center justify-center py-8 text-gray-500">
+			<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="mb-2 opacity-50">
+				<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
+				<path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+				<line x1="1" y1="1" x2="23" y2="23"/>
+			</svg>
+			<p class="text-sm">No notifications</p>
+		</div>
+	} else {
+		<div class="divide-y">
+			for _, n := range props.Notifications {
+				@NotificationRow(n)
+			}
+		</div>
+		if props.HasMore {
+			<div class="px-4 py-2">
+				<button
+					type="button"
+					class="w-full text-xs text-center text-primary hover:underline py-2"
+					hx-get={ "/api/notifications?page=" + strconv.Itoa(props.Page+1) + "&page_size=10" }
+					hx-target="#notification-list"
+					hx-swap="innerHTML"
+				>
+					Load more
+				</button>
+			</div>
+		}
+	}
+}
+
+// NotificationRow renders a single notification item
+templ NotificationRow(n NotificationItem) {
+	<div 
+		class={ utils.TwMerge(
+			"px-4 py-3 hover:bg-gray-50 transition-colors cursor-pointer",
+			notificationRowClass(n.IsRead),
+		) }
+		if !n.IsRead {
+			data-notification-unread="true"
+		}
+		data-notification-link={ n.Link }
+		hx-post={ "/api/notifications/" + strconv.FormatInt(n.ID, 10) + "/read" }
+		hx-swap="none"
+		hx-on--after-request="if(this.dataset.notificationLink) window.location.href=this.dataset.notificationLink"
+	>
+		<div class="flex items-start gap-3">
+			<!-- Icon based on type -->
+			<div class={ "flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center " + notificationIconClass(n.Type) }>
+				@notificationIcon(n.Type)
+			</div>
+			<div class="flex-1 min-w-0">
+				<p class={ "text-sm font-medium truncate " + notificationTitleClass(n.IsRead) }>
+					{ n.Title }
+				</p>
+				<p class="text-xs text-gray-500 mt-0.5 line-clamp-2">
+					{ n.Message }
+				</p>
+				<p class="text-xs text-gray-400 mt-1">
+					{ n.TimeAgo }
+				</p>
+			</div>
+			if !n.IsRead {
+				<div class="flex-shrink-0 w-2 h-2 bg-primary rounded-full mt-2"></div>
+			}
+		</div>
+	</div>
+}
+
+func notificationRowClass(isRead bool) string {
+	if !isRead {
+		return "bg-blue-50/50"
+	}
+	return ""
+}
+
+func notificationTitleClass(isRead bool) string {
+	if !isRead {
+		return "text-gray-900"
+	}
+	return "text-gray-600"
+}
+
+func notificationIconClass(notificationType string) string {
+	switch notificationType {
+	case "budget_alert":
+		return "bg-red-100 text-red-600"
+	case "daily_report":
+		return "bg-blue-100 text-blue-600"
+	case "transaction_created":
+		return "bg-green-100 text-green-600"
+	case "approval_result":
+		return "bg-purple-100 text-purple-600"
+	default:
+		return "bg-gray-100 text-gray-600"
+	}
+}
+
+templ notificationIcon(notificationType string) {
+	switch notificationType {
+	case "budget_alert":
+		<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+			<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+			<line x1="12" y1="9" x2="12" y2="13"/>
+			<line x1="12" y1="17" x2="12.01" y2="17"/>
+		</svg>
+	case "daily_report":
+		<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+			<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+			<polyline points="14 2 14 8 20 8"/>
+			<line x1="16" y1="13" x2="8" y2="13"/>
+			<line x1="16" y1="17" x2="8" y2="17"/>
+		</svg>
+	case "transaction_created":
+		<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+			<line x1="12" y1="1" x2="12" y2="23"/>
+			<path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+		</svg>
+	case "approval_result":
+		<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+			<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+			<polyline points="22 4 12 14.01 9 11.01"/>
+		</svg>
+	default:
+		<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+			<circle cx="12" cy="12" r="10"/>
+			<line x1="12" y1="16" x2="12" y2="12"/>
+			<line x1="12" y1="8" x2="12.01" y2="8"/>
+		</svg>
+	}
+}

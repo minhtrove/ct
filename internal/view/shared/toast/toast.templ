@@ -43,6 +43,16 @@ type Props struct {
 	Icon          bool
 }
 
+// ActionProps extends Props with actions to perform after toast is shown
+// CloseDialogs: if true, closes all open dialogs
+// RefreshPage: if true, refreshes the page after a short delay
+type ActionProps struct {
+	Props
+	CloseDialogs bool
+	RefreshPage  bool
+	RefreshDelay int // milliseconds, defaults to 1500
+}
+
 templ Toast(props ...Props) {
 	{{ var p Props }}
 	if len(props) > 0 {
@@ -150,4 +160,34 @@ templ Toast(props ...Props) {
 
 templ Script() {
 	<script defer nonce={ templ.GetNonce(ctx) } src={ utils.ScriptURL("static/toast.min.js") }></script>
+}
+
+templ ToastWithAction(props ActionProps) {
+	@Toast(props.Props)
+	if props.CloseDialogs || props.RefreshPage {
+		{{ delay := props.RefreshDelay }}
+		if delay == 0 {
+			{{ delay = 1500 }}
+		}
+		<script>
+			(function() {
+				// Close all open dialogs
+				if (window.tui && window.tui.dialog) {
+					document.querySelectorAll('[data-tui-dialog-content][data-tui-dialog-open="true"]').forEach(function(dialog) {
+						var instanceId = dialog.getAttribute('data-dialog-instance');
+						if (instanceId) {
+							window.tui.dialog.close(instanceId);
+						}
+					});
+				}
+				// Refresh the page after delay
+				var shouldRefresh = { templ.JSONString(props.RefreshPage) };
+				if (shouldRefresh) {
+					setTimeout(function() {
+						window.location.reload();
+					}, { templ.JSONString(delay) });
+				}
+			})();
+		</script>
+	}
 }

@@ -1,10 +1,8 @@
-// Package models defines MongoDB models for the application
+// Package models defines database models for the application
 package models
 
 import (
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // TransactionType represents the type of transaction
@@ -27,33 +25,33 @@ const (
 
 // Transaction represents a financial transaction
 type Transaction struct {
-	ID              primitive.ObjectID `json:"id" bson:"_id,omitempty"`
-	Type            TransactionType    `json:"type" bson:"type"`
-	Amount          float64            `json:"amount" bson:"amount"`
-	Currency        string             `json:"currency" bson:"currency"`
-	Description     string             `json:"description" bson:"description"`
-	FromAccountID   primitive.ObjectID `json:"from_account_id,omitempty" bson:"from_account_id,omitempty"`
-	ToAccountID     primitive.ObjectID `json:"to_account_id,omitempty" bson:"to_account_id,omitempty"`
-	CategoryID      primitive.ObjectID `json:"category_id,omitempty" bson:"category_id,omitempty"`
-	Status          TransactionStatus  `json:"status" bson:"status"`
-	CreatedByID     primitive.ObjectID `json:"created_by_id" bson:"created_by_id"`
-	CreatedByName   string             `json:"created_by_name" bson:"created_by_name"`
-	ApprovedByID    primitive.ObjectID `json:"approved_by_id,omitempty" bson:"approved_by_id,omitempty"`
-	ApprovedByName  string             `json:"approved_by_name,omitempty" bson:"approved_by_name,omitempty"`
-	RejectionReason string             `json:"rejection_reason,omitempty" bson:"rejection_reason,omitempty"`
-	CompanyID       primitive.ObjectID `json:"company_id" bson:"company_id"`
-	TransactionDate time.Time          `json:"transaction_date" bson:"transaction_date"`
-	CreatedAt       time.Time          `json:"created_at" bson:"created_at"`
-	UpdatedAt       time.Time          `json:"updated_at" bson:"updated_at"`
-	ApprovedAt      time.Time          `json:"approved_at,omitempty" bson:"approved_at,omitempty"`
+	ID              int64             `json:"id"`
+	Type            TransactionType   `json:"type"`
+	Amount          float64           `json:"amount"`
+	Currency        string            `json:"currency"`
+	Description     string            `json:"description"`
+	FromAccountID   int64             `json:"from_account_id,omitempty"`
+	ToAccountID     int64             `json:"to_account_id,omitempty"`
+	CategoryID      int64             `json:"category_id,omitempty"`
+	Status          TransactionStatus `json:"status"`
+	CreatedByID     int64             `json:"created_by_id"`
+	CreatedByName   string            `json:"created_by_name"`
+	ApprovedByID    int64             `json:"approved_by_id,omitempty"`
+	ApprovedByName  string            `json:"approved_by_name,omitempty"`
+	RejectionReason string            `json:"rejection_reason,omitempty"`
+	CompanyID       int64             `json:"company_id"`
+	TransactionDate time.Time         `json:"transaction_date"`
+	CreatedAt       time.Time         `json:"created_at"`
+	UpdatedAt       time.Time         `json:"updated_at"`
+	ApprovedAt      time.Time         `json:"approved_at,omitempty"`
 	// Populated fields (not stored in DB)
-	FromAccountName string `json:"from_account_name,omitempty" bson:"-"`
-	ToAccountName   string `json:"to_account_name,omitempty" bson:"-"`
-	CategoryName    string `json:"category_name,omitempty" bson:"-"`
+	FromAccountName string `json:"from_account_name,omitempty"`
+	ToAccountName   string `json:"to_account_name,omitempty"`
+	CategoryName    string `json:"category_name,omitempty"`
 }
 
 // NewTransaction creates a new transaction
-func NewTransaction(txType TransactionType, amount float64, currency string, companyID, createdByID primitive.ObjectID, createdByName string) *Transaction {
+func NewTransaction(txType TransactionType, amount float64, currency string, companyID, createdByID int64, createdByName string) *Transaction {
 	now := time.Now()
 	return &Transaction{
 		Type:            txType,
@@ -70,7 +68,7 @@ func NewTransaction(txType TransactionType, amount float64, currency string, com
 }
 
 // Approve marks the transaction as approved
-func (t *Transaction) Approve(approverID primitive.ObjectID, approverName string) {
+func (t *Transaction) Approve(approverID int64, approverName string) {
 	t.Status = TransactionStatusApproved
 	t.ApprovedByID = approverID
 	t.ApprovedByName = approverName
@@ -79,7 +77,7 @@ func (t *Transaction) Approve(approverID primitive.ObjectID, approverName string
 }
 
 // Reject marks the transaction as rejected
-func (t *Transaction) Reject(approverID primitive.ObjectID, approverName, reason string) {
+func (t *Transaction) Reject(approverID int64, approverName, reason string) {
 	t.Status = TransactionStatusRejected
 	t.ApprovedByID = approverID
 	t.ApprovedByName = approverName

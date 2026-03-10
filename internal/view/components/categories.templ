@@ -6,13 +6,18 @@ import (
 	"github.com/minhtranin/ct/internal/view/shared/card"
 	"github.com/minhtranin/ct/internal/view/shared/button"
 	"github.com/minhtranin/ct/internal/view/shared/input"
+	"github.com/minhtranin/ct/internal/view/shared/label"
 	"github.com/minhtranin/ct/internal/view/shared/dialog"
+	"github.com/minhtranin/ct/internal/view/shared/selectbox"
 )
 
 // CategoriesData contains data for categories page
 type CategoriesData struct {
 	IncomeCategories  []models.Category
 	ExpenseCategories []models.Category
+	CanCreate         bool
+	CanUpdate         bool
+	CanDelete         bool
 }
 
 templ CategoriesPage(data CategoriesData) {
@@ -22,10 +27,12 @@ templ CategoriesPage(data CategoriesData) {
 				<h1 class="text-3xl font-bold text-gray-900">Categories</h1>
 				<p class="text-gray-600 mt-1">Organize your transactions by category</p>
 			</div>
-			@dialog.Trigger(dialog.TriggerProps{For: "new-category-dialog"}) {
-				@button.Button(button.Props{Variant: button.VariantDefault}) {
-					<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mr-2"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
-					Add Category
+			if data.CanCreate {
+				@dialog.Trigger(dialog.TriggerProps{For: "new-category-dialog"}) {
+					@button.Button(button.Props{Variant: button.VariantDefault}) {
+						<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mr-2"><line x1="12" x2="12" y1="5" y2="19"/><line x1="5" x2="19" y1="12" y2="12"/></svg>
+						Add Category
+					}
 				}
 			}
 		</div>
@@ -54,11 +61,15 @@ templ CategoriesPage(data CategoriesData) {
 										<span class="font-medium text-gray-900">{ cat.Name }</span>
 									</div>
 									<div class="flex gap-2">
-										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-cat-%s", cat.ID.Hex())}) {
-											@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Edit }
+										if data.CanUpdate {
+											@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
+												@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Edit }
+											}
 										}
-										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-cat-%s", cat.ID.Hex())}) {
-											@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Delete }
+										if data.CanDelete {
+											@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
+												@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Delete }
+											}
 										}
 									</div>
 								</div>
@@ -93,11 +104,15 @@ templ CategoriesPage(data CategoriesData) {
 										<span class="font-medium text-gray-900">{ cat.Name }</span>
 									</div>
 									<div class="flex gap-2">
-										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-cat-%s", cat.ID.Hex())}) {
-											@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Edit }
+										if data.CanUpdate {
+											@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
+												@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Edit }
+											}
 										}
-										@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-cat-%s", cat.ID.Hex())}) {
-											@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Delete }
+										if data.CanDelete {
+											@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
+												@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) { Delete }
+											}
 										}
 									</div>
 								</div>
@@ -118,9 +133,14 @@ templ CategoriesPage(data CategoriesData) {
 				@dialog.Title() { Add New Category }
 				@dialog.Description() { Create a category for organizing transactions }
 			}
-			<form action="/api/categories" method="POST" class="space-y-4">
+			<form 
+				hx-post="/api/categories"
+				hx-target="#toast-container"
+				hx-swap="innerHTML"
+				class="space-y-4"
+			>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Category Name</label>
+					@label.Label() { Category Name }
 					@input.Input(input.Props{
 						Name:        "name",
 						Type:        input.TypeText,
@@ -129,14 +149,19 @@ templ CategoriesPage(data CategoriesData) {
 					})
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Type</label>
-					<select name="type" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm" required>
-						<option value="income">Income</option>
-						<option value="expense">Expense</option>
-					</select>
+					@label.Label() { Type }
+					@selectbox.SelectBox() {
+					@selectbox.Trigger(selectbox.TriggerProps{Name: "type"}) {
+						@selectbox.Value(selectbox.ValueProps{Placeholder: "Select type"})
+					}
+					@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+						@selectbox.Item(selectbox.ItemProps{Value: "income"}) { Income }
+						@selectbox.Item(selectbox.ItemProps{Value: "expense"}) { Expense }
+					}
+				}
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Color</label>
+					@label.Label() { Color }
 					<div class="flex gap-2 flex-wrap">
 						for _, color := range []string{"#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899"} {
 							<label class="cursor-pointer">
@@ -155,17 +180,39 @@ templ CategoriesPage(data CategoriesData) {
 			</form>
 		}
 	}
+
+	<!-- Handle closeDialogAndRefresh event for HTMX -->
+	<script>
+		document.body.addEventListener('closeDialogAndRefresh', function() {
+			if (window.tui && window.tui.dialog) {
+				document.querySelectorAll('[data-tui-dialog-content][data-tui-dialog-open="true"]').forEach(function(dialog) {
+					var instanceId = dialog.getAttribute('data-dialog-instance');
+					if (instanceId) {
+						window.tui.dialog.close(instanceId);
+					}
+				});
+			}
+			setTimeout(function() {
+				window.location.reload();
+			}, 1000);
+		});
+	</script>
 }
 
 templ categoryEditDialog(cat models.Category) {
-	@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("edit-cat-%s", cat.ID.Hex())}) {
+	@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("edit-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
 		@dialog.Content(dialog.ContentProps{Class: "max-w-md"}) {
 			@dialog.Header() {
 				@dialog.Title() { Edit Category }
 			}
-			<form action={ templ.SafeURL(fmt.Sprintf("/api/categories/%s", cat.ID.Hex())) } method="POST" class="space-y-4">
+			<form 
+				hx-post={ fmt.Sprintf("/api/categories/%d", cat.ID) }
+				hx-target="#toast-container"
+				hx-swap="innerHTML"
+				class="space-y-4"
+			>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Category Name</label>
+					@label.Label() { Category Name }
 					@input.Input(input.Props{
 						Name:  "name",
 						Type:  input.TypeText,
@@ -173,14 +220,19 @@ templ categoryEditDialog(cat models.Category) {
 					})
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Type</label>
-					<select name="type" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm">
-						<option value="income" selected?={ cat.Type == "income" }>Income</option>
-						<option value="expense" selected?={ cat.Type == "expense" }>Expense</option>
-					</select>
+					@label.Label() { Type }
+					@selectbox.SelectBox() {
+					@selectbox.Trigger(selectbox.TriggerProps{Name: "type"}) {
+						@selectbox.Value(selectbox.ValueProps{Placeholder: "Select type"})
+					}
+					@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+						@selectbox.Item(selectbox.ItemProps{Value: "income", Selected: cat.Type == "income"}) { Income }
+						@selectbox.Item(selectbox.ItemProps{Value: "expense", Selected: cat.Type == "expense"}) { Expense }
+					}
+				}
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Color</label>
+					@label.Label() { Color }
 					<div class="flex gap-2 flex-wrap">
 						for _, color := range []string{"#ef4444", "#f97316", "#eab308", "#22c55e", "#14b8a6", "#3b82f6", "#8b5cf6", "#ec4899"} {
 							<label class="cursor-pointer">
@@ -202,7 +254,7 @@ templ categoryEditDialog(cat models.Category) {
 }
 
 templ categoryDeleteDialog(cat models.Category) {
-	@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("delete-cat-%s", cat.ID.Hex())}) {
+	@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("delete-cat-%s", fmt.Sprintf("%d", cat.ID))}) {
 		@dialog.Content(dialog.ContentProps{Class: "max-w-md"}) {
 			@dialog.Header() {
 				@dialog.Title() { Delete Category }
@@ -210,7 +262,11 @@ templ categoryDeleteDialog(cat models.Category) {
 					Are you sure you want to delete "{ cat.Name }"? This action cannot be undone.
 				}
 			}
-			<form action={ templ.SafeURL(fmt.Sprintf("/api/categories/%s/delete", cat.ID.Hex())) } method="POST">
+			<form 
+				hx-post={ fmt.Sprintf("/api/categories/%d/delete", cat.ID) }
+				hx-target="#toast-container"
+				hx-swap="innerHTML"
+			>
 				@dialog.Footer() {
 					@dialog.Close() {
 						@button.Button(button.Props{Variant: button.VariantOutline}) { Cancel }

@@ -2,6 +2,7 @@ package view
 
 import (
 	"github.com/minhtranin/ct/internal/view/shared/inputotp"
+	"github.com/minhtranin/ct/internal/view/shared/button"
 	"time"
 )
 
@@ -65,11 +66,7 @@ templ VerifyEmailPage(title string, email string, lastEmailSentAt time.Time) {
 							}
 						</div>
 
-						<button
-							type="submit"
-							class="w-full bg-[#5D5CFF] text-white font-medium py-2.5 px-4 rounded-lg hover:bg-[#4B4BDB] transition-colors flex items-center justify-center"
-							hx-indicator="#verify-spinner"
-						>
+						@button.Button(button.Props{Type: "submit", Class: "w-full", Attributes: templ.Attributes{"hx-indicator": "#verify-spinner"}}) {
 							<span id="verify-text">Verify Email</span>
 							<svg
 								id="verify-spinner"
@@ -81,20 +78,23 @@ templ VerifyEmailPage(title string, email string, lastEmailSentAt time.Time) {
 								<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
 								<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
 							</svg>
-						</button>
+						}
 					</form>
 
 					<!-- Resend Section -->
 					<div class="mt-6 pt-6 border-t border-gray-200 text-center">
 						<p class="text-sm text-gray-600 mb-3">Didn't receive the code?</p>
-						<button
-							id="resend-btn"
-							hx-post={ "/api/auth/resend-verification?email=" + email }
-							hx-target="#resend-message"
-							hx-swap="innerHTML"
-							class="text-[#5D5CFF] font-semibold hover:underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
-							hx-indicator="#resend-spinner"
-						>
+						@button.Button(button.Props{
+							ID: "resend-btn",
+							Type: "button",
+							Variant: button.VariantLink,
+							Attributes: templ.Attributes{
+								"hx-post": "/api/auth/resend-verification?email=" + email,
+								"hx-target": "#resend-message",
+								"hx-swap": "innerHTML",
+								"hx-indicator": "#resend-spinner",
+							},
+						}) {
 							<span id="resend-text">Resend verification code</span>
 							<svg
 								id="resend-spinner"
@@ -106,7 +106,7 @@ templ VerifyEmailPage(title string, email string, lastEmailSentAt time.Time) {
 								<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
 								<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
 							</svg>
-						</button>
+						}
 						<span id="resend-countdown" class="text-sm text-gray-500 ml-2"></span>
 						<span id="resend-message" class="text-sm ml-2"></span>
 					</div>

@@ -1,9 +1,13 @@
 package view
 
 import (
+	"fmt"
+	"github.com/minhtranin/ct/internal/models"
 	"github.com/minhtranin/ct/internal/view/shared/card"
 	"github.com/minhtranin/ct/internal/view/shared/chart"
-	"github.com/minhtranin/ct/internal/view/shared/button"
+	"github.com/minhtranin/ct/internal/view/shared/datepicker"
+	"github.com/minhtranin/ct/internal/view/shared/table"
+	"time"
 )
 
 // ReportsData contains data for reports page
@@ -11,7 +15,14 @@ type ReportsData struct {
 	TotalIncome       float64
 	TotalExpense      float64
 	NetProfit         float64
+	ApprovedCount     int
+	ApprovedAmount    float64
+	RejectedCount     int
+	RejectedAmount    float64
+	PendingCount      int
+	PendingAmount     float64
 	PeriodLabel       string
+	SelectedDate      time.Time
 	IncomeByCategory  []CategoryAmount
 	ExpenseByCategory []CategoryAmount
 	MonthlyData       []MonthlyAmount
@@ -77,14 +88,71 @@ templ ReportsPage(data ReportsData) {
 		<div class="flex justify-between items-center mb-8">
 			<div>
 				<h1 class="text-3xl font-bold text-gray-900">Reports</h1>
-				<p class="text-gray-600 mt-1">Financial analytics and insights</p>
+				<p class="text-gray-600 mt-1">Financial report summary</p>
 			</div>
-			<div class="flex gap-3">
-				@button.Button(button.Props{Variant: button.VariantOutline}) {
-					<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mr-2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-					Export CSV
+			<div class="flex gap-3 mr-4" id="date-filter-container">
+				<!-- Date Filter -->
+				<form hx-get="/reports" hx-target="#main-content" hx-push-url="true" id="date-filter-form">
+					@datepicker.DatePicker(datepicker.Props{
+						Name:        "date",
+						Value:       data.SelectedDate,
+						Class:       "w-40",
+						Placeholder: "Select date",
+					})
+				</form>
+			</div>
+		</div>
+
+		<!-- Transaction Status Overview -->
+		<div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+			@card.Card(card.Props{Class: "bg-gradient-to-br from-green-50 to-emerald-50 border-green-200"}) {
+				@card.Content() {
+					<div class="flex items-center justify-between">
+						<div>
+							<div class="flex items-center gap-2 mb-2">
+								@TransactionStatusBadge(models.TransactionStatusApproved)
+							</div>
+							<p class="text-2xl font-bold text-green-900">{ fmt.Sprintf("%d", data.ApprovedCount) }</p>
+							<p class="text-sm text-green-600">{ formatMoney(data.ApprovedAmount) }</p>
+						</div>
+						<div class="w-12 h-12 rounded-full bg-green-100 flex items-center justify-center">
+							<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-green-600"><polyline points="20 6 9 17 4 12"/></svg>
+						</div>
+					</div>
 				}
-			</div>
+			}
+			@card.Card(card.Props{Class: "bg-gradient-to-br from-red-50 to-pink-50 border-red-200"}) {
+				@card.Content() {
+					<div class="flex items-center justify-between">
+						<div>
+							<div class="flex items-center gap-2 mb-2">
+								@TransactionStatusBadge(models.TransactionStatusRejected)
+							</div>
+							<p class="text-2xl font-bold text-red-900">{ fmt.Sprintf("%d", data.RejectedCount) }</p>
+							<p class="text-sm text-red-600">{ formatMoney(data.RejectedAmount) }</p>
+						</div>
+						<div class="w-12 h-12 rounded-full bg-red-100 flex items-center justify-center">
+							<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-red-600"><line x1="18" x2="6" y1="6" y2="18"/><line x1="6" x2="18" y1="6" y2="18"/></svg>
+						</div>
+					</div>
+				}
+			}
+			@card.Card(card.Props{Class: "bg-gradient-to-br from-yellow-50 to-amber-50 border-yellow-200"}) {
+				@card.Content() {
+					<div class="flex items-center justify-between">
+						<div>
+							<div class="flex items-center gap-2 mb-2">
+								@TransactionStatusBadge(models.TransactionStatusPending)
+							</div>
+							<p class="text-2xl font-bold text-yellow-900">{ fmt.Sprintf("%d", data.PendingCount) }</p>
+							<p class="text-sm text-yellow-600">{ formatMoney(data.PendingAmount) }</p>
+						</div>
+						<div class="w-12 h-12 rounded-full bg-yellow-100 flex items-center justify-center">
+							<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-yellow-600"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+						</div>
+					</div>
+				}
+			}
 		</div>
 
 		<!-- Summary Cards -->
@@ -238,17 +306,30 @@ templ ReportsPage(data ReportsData) {
 				}
 				@card.Content() {
 					if len(data.ExpenseByCategory) > 0 {
-						<div class="space-y-3">
-							for _, cat := range data.ExpenseByCategory {
-								<div class="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
-									<div class="flex items-center gap-3">
-										<div class="w-3 h-3 rounded-full" style={ "background-color: " + cat.Color }></div>
-										<span class="font-medium text-gray-700">{ cat.Name }</span>
-									</div>
-									<span class="font-semibold text-gray-900">{ formatMoney(cat.Amount) }</span>
-								</div>
+						@table.Table() {
+							@table.Header() {
+								@table.Row() {
+									@table.Head() { Color }
+									@table.Head() { Category }
+									@table.Head() { Amount }
+								}
 							}
-						</div>
+							@table.Body() {
+								for _, cat := range data.ExpenseByCategory {
+									@table.Row() {
+										@table.Cell() {
+											<div class="w-3 h-3 rounded-full" style={ "background-color: " + cat.Color }></div>
+										}
+										@table.Cell() {
+											<span class="font-medium text-gray-700">{ cat.Name }</span>
+										}
+										@table.Cell() {
+											<span class="font-semibold text-gray-900">{ formatMoney(cat.Amount) }</span>
+										}
+									}
+								}
+							}
+						}
 					} else {
 						<div class="text-center py-12 text-gray-500">
 							<p>No expense categories yet</p>

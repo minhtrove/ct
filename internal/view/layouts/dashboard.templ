@@ -3,7 +3,7 @@ package layouts
 import (
 	"strings"
 
-	"github.com/minhtranin/ct/internal/auth"
+	"github.com/minhtranin/ct/internal/authz"
 	"github.com/minhtranin/ct/internal/view/shared/toast"
 	"github.com/minhtranin/ct/internal/view/shared/sidebar"
 	"github.com/minhtranin/ct/internal/view/shared/dialog"
@@ -12,10 +12,12 @@ import (
 	"github.com/minhtranin/ct/internal/view/shared/calendar"
 	"github.com/minhtranin/ct/internal/view/shared/checkbox"
 	"github.com/minhtranin/ct/internal/view/shared/chart"
+	"github.com/minhtranin/ct/internal/view/shared/selectbox"
+	"github.com/minhtranin/ct/internal/view/shared/notification"
 )
 
 // Dashboard is the layout for authenticated pages with sidebar navigation
-templ Dashboard(title string, c templ.Component, collapsed bool, userEmail string, userRole string, currentPath string) {
+templ Dashboard(title string, c templ.Component, collapsed bool, userEmail string, userRole string, currentPath string, unreadNotifications int) {
 	<!DOCTYPE html>
 	<html>
 		<head>
@@ -30,12 +32,18 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 			@calendar.Script()
 			@checkbox.Script()
 			@chart.Script()
+			@selectbox.Script()
 			<script>
 				// Debug user role
 				console.log('User role:', '{ userRole }');
-				console.log('Role level:', { auth.GetRoleLevel(userRole) });
-				console.log('Employee level:', { auth.RoleLevel[auth.RoleEmployee] });
-				console.log('Show Team?', { auth.GetRoleLevel(userRole) >= auth.RoleLevel[auth.RoleEmployee] });
+
+				// Handle calendar date selection for datepicker forms
+				document.addEventListener('calendar-date-selected', function(e) {
+					var form = document.getElementById('date-filter-form');
+					if (form) {
+						form.requestSubmit();
+					}
+				});
 
 				// Reinitialize components after HTMX content swaps
 				document.body.addEventListener('htmx:afterSwap', function(evt) {
@@ -99,6 +107,8 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 			</script>
 		</head>
 		<body class="bg-gray-50">
+			<!-- Toast container for HTMX responses -->
+			<div id="toast-container"></div>
 			@sidebar.Layout() {
 				@sidebar.Sidebar(sidebar.Props{
 					ID:          "main-sidebar",
@@ -119,8 +129,12 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 						}
 					}
 					@sidebar.Content() {
-						// Main Menu Group (hidden for employee/blank role)
-						if auth.GetRoleLevel(userRole) >= auth.RoleLevel[auth.RoleHolder] {
+						// Main Menu Group - show if user has access to dashboard, transactions, approvals, reports, or audit log
+						if authz.CanAccess(userRole, authz.ResourceDashboard, authz.ActionView) ||
+						   authz.CanAccess(userRole, authz.ResourceTransactions, authz.ActionView) ||
+						   authz.CanAccess(userRole, authz.ResourceApprovals, authz.ActionView) ||
+						   authz.CanAccess(userRole, authz.ResourceReports, authz.ActionView) ||
+						   authz.CanAccess(userRole, authz.ResourceAudit, authz.ActionView) {
 							@sidebar.Group() {
 								@sidebar.GroupLabel(sidebar.GroupLabelProps{
 									Attributes: templ.Attributes{"class": "!text-white/80"},
@@ -128,6 +142,8 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 									Main
 								}
 								@sidebar.Menu() {
+								// Dashboard
+								if authz.CanAccess(userRole, authz.ResourceDashboard, authz.ActionView) {
 									@sidebar.MenuItem() {
 										@sidebar.MenuButton(sidebar.MenuButtonProps{
 											Href:     "/dashboard",
@@ -141,9 +157,10 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 											<span>Dashboard</span>
 										}
 									}
+								}
 
-									// Transactions (employee+)
-									if auth.GetRoleLevel(userRole) >= auth.RoleLevel[auth.RoleEmployee] {
+									// Transactions
+									if authz.CanAccess(userRole, authz.ResourceTransactions, authz.ActionView) {
 									@sidebar.MenuItem() {
 										@sidebar.MenuButton(sidebar.MenuButtonProps{
 											Href:    "/transactions",
@@ -159,8 +176,8 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 									}
 								}
 
-								// Approvals (holder+)
-								if auth.GetRoleLevel(userRole) >= auth.RoleLevel[auth.RoleHolder] {
+								// Approvals
+								if authz.CanAccess(userRole, authz.ResourceApprovals, authz.ActionView) {
 									@sidebar.MenuItem() {
 										@sidebar.MenuButton(sidebar.MenuButtonProps{
 											Href:     "/approvals",
@@ -176,8 +193,8 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 									}
 								}
 
-								// Reports (accountant+)
-								if auth.GetRoleLevel(userRole) >= auth.RoleLevel[auth.RoleAccountant] {
+								// Reports
+								if authz.CanAccess(userRole, authz.ResourceReports, authz.ActionView) {
 									@sidebar.MenuItem() {
 										@sidebar.MenuButton(sidebar.MenuButtonProps{
 											Href:     "/reports",
@@ -193,8 +210,8 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 									}
 								}
 
-								// Audit Log (accountant+)
-								if auth.GetRoleLevel(userRole) >= auth.RoleLevel[auth.RoleAccountant] {
+								// Audit Log
+								if authz.CanAccess(userRole, authz.ResourceAudit, authz.ActionView) {
 									@sidebar.MenuItem() {
 										@sidebar.MenuButton(sidebar.MenuButtonProps{
 											Href:     "/audit",
@@ -217,8 +234,8 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 							Attributes: templ.Attributes{"class": "!bg-white/10"},
 						})
 
-						// Management Group (admin+)
-						if auth.GetRoleLevel(userRole) >= auth.RoleLevel[auth.RoleAdmin] {
+						// Management Group - show if user has access to accounts, categories, budgets, or settings
+						if authz.CanAccess(userRole, authz.ResourceAccounts, authz.ActionView) || authz.CanAccess(userRole, authz.ResourceCategories, authz.ActionView) || authz.CanAccess(userRole, authz.ResourceBudgets, authz.ActionView) || authz.CanAccess(userRole, authz.ResourceSettings, authz.ActionView) {
 							@sidebar.Group() {
 								@sidebar.GroupLabel(sidebar.GroupLabelProps{
 									Attributes: templ.Attributes{"class": "!text-white/80"},
@@ -226,6 +243,7 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 									Management
 								}
 								@sidebar.Menu() {
+									if authz.CanAccess(userRole, authz.ResourceAccounts, authz.ActionView) {
 									@sidebar.MenuItem() {
 										@sidebar.MenuButton(sidebar.MenuButtonProps{
 											Href:     "/accounts",
@@ -239,6 +257,8 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 											<span>Accounts</span>
 										}
 									}
+									}
+									if authz.CanAccess(userRole, authz.ResourceCategories, authz.ActionView) {
 									@sidebar.MenuItem() {
 										@sidebar.MenuButton(sidebar.MenuButtonProps{
 											Href:     "/categories",
@@ -252,6 +272,8 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 											<span>Categories</span>
 										}
 									}
+									}
+									if authz.CanAccess(userRole, authz.ResourceBudgets, authz.ActionView) {
 									@sidebar.MenuItem() {
 										@sidebar.MenuButton(sidebar.MenuButtonProps{
 											Href:     "/budgets",
@@ -265,6 +287,8 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 											<span>Budgets</span>
 										}
 									}
+									}
+									if authz.CanAccess(userRole, authz.ResourceSettings, authz.ActionView) {
 									@sidebar.MenuItem() {
 										@sidebar.MenuButton(sidebar.MenuButtonProps{
 											Href:     "/settings",
@@ -278,12 +302,13 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 											<span>Settings</span>
 										}
 									}
+									}
 								}
 							}
 						}
 
-						// Team/Users Group - holder+ only
-						if auth.GetRoleLevel(userRole) >= auth.RoleLevel[auth.RoleHolder] {
+						// Team/Users Group - show if user has access to team
+						if authz.CanAccess(userRole, authz.ResourceTeam, authz.ActionView) {
 							@sidebar.Separator(sidebar.SeparatorProps{
 								Attributes: templ.Attributes{"class": "!bg-white/10"},
 							})
@@ -307,12 +332,28 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 											<span>Team</span>
 										}
 									}
+									// Roles management - show if user has access
+									if authz.CanAccess(userRole, authz.ResourceRoles, authz.ActionView) {
+									@sidebar.MenuItem() {
+										@sidebar.MenuButton(sidebar.MenuButtonProps{
+											Href:    "/roles",
+											Tooltip: "Roles & Permissions",
+											IsActive: currentPath == "/roles",
+											Class: "!text-white hover:!bg-white/10 data-[tui-sidebar-active=true]:!bg-white/20",
+										}) {
+											<span class="w-4 h-4 mr-3">
+												<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+											</span>
+											<span>Roles</span>
+										}
+									}
+									}
 								}
 							}
 						}
 
-						// Developer Tools (developer only)
-						if auth.IsDeveloper(userRole) {
+						// Developer Tools - show if user has access to storybook
+						if authz.CanAccess(userRole, authz.ResourceStory, authz.ActionView) {
 							@sidebar.Separator(sidebar.SeparatorProps{
 								Attributes: templ.Attributes{"class": "!bg-white/10"},
 							})
@@ -387,7 +428,7 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 									</div>
 									<div class="flex-1 min-w-0">
 										<p class="text-sm font-medium text-white truncate">{ userEmail }</p>
-										<p class="text-xs text-white/60 truncate">{ auth.RoleDisplayName(userRole) }</p>
+										<p class="text-xs text-white/60 truncate">{ authz.RoleDisplayName(userRole) }</p>
 									</div>
 								</div>
 							}
@@ -396,7 +437,17 @@ templ Dashboard(title string, c templ.Component, collapsed bool, userEmail strin
 				}
 				@sidebar.Inset() {
 					<div id="main-content" class="flex flex-col min-h-screen bg-white">
-						@c
+						<!-- Header bar with notification bell -->
+						<header class="sticky top-0 z-40 flex h-14 items-center justify-end gap-4 border-b bg-white px-4 md:px-6">
+							<!-- Notification Bell (right side) -->
+							@notification.Bell(notification.BellProps{
+								UnreadCount: unreadNotifications,
+							})
+						</header>
+						<!-- Main content -->
+						<main class="flex-1">
+							@c
+						</main>
 					</div>
 				}
 			}

@@ -2,13 +2,17 @@ package view
 
 import (
 	"fmt"
+	"time"
 	"github.com/minhtranin/ct/internal/models"
 	"github.com/minhtranin/ct/internal/view/shared/card"
 	"github.com/minhtranin/ct/internal/view/shared/table"
 	"github.com/minhtranin/ct/internal/view/shared/button"
 	"github.com/minhtranin/ct/internal/view/shared/input"
+	"github.com/minhtranin/ct/internal/view/shared/label"
 	"github.com/minhtranin/ct/internal/view/shared/dialog"
 	"github.com/minhtranin/ct/internal/view/shared/pagination"
+	"github.com/minhtranin/ct/internal/view/shared/datepicker"
+	"github.com/minhtranin/ct/internal/view/shared/selectbox"
 )
 
 // TransactionsData contains data for the transactions page
@@ -21,9 +25,13 @@ type TransactionsData struct {
 	TotalCount   int
 	FilterType   string
 	FilterStatus string
-	FilterFrom   string
-	FilterTo     string
-	CanCreate    bool
+	FilterFrom     string
+	FilterTo       string
+	FilterFromDate time.Time
+	FilterToDate   time.Time
+	CanCreate      bool
+	CanUpdate    bool
+	CanDelete    bool
 }
 
 templ TransactionsPage(data TransactionsData) {
@@ -48,30 +56,38 @@ templ TransactionsPage(data TransactionsData) {
 			@card.Content() {
 				<form action="/transactions" method="GET" class="flex flex-wrap gap-4 items-end">
 					<div class="flex-1 min-w-[150px]">
-						<label class="block text-sm font-medium text-gray-700 mb-1">Type</label>
-						<select name="type" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-							<option value="">All Types</option>
-							<option value="income" selected?={ data.FilterType == "income" }>Income</option>
-							<option value="expense" selected?={ data.FilterType == "expense" }>Expense</option>
-							<option value="transfer" selected?={ data.FilterType == "transfer" }>Transfer</option>
-						</select>
+						@label.Label() { Type }
+						@selectbox.SelectBox() {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: "type"}) {
+							@selectbox.Value(selectbox.ValueProps{Placeholder: "All Types"})
+						}
+						@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+							@selectbox.Item(selectbox.ItemProps{Value: "income", Selected: data.FilterType == "income"}) { Income }
+							@selectbox.Item(selectbox.ItemProps{Value: "expense", Selected: data.FilterType == "expense"}) { Expense }
+							@selectbox.Item(selectbox.ItemProps{Value: "transfer", Selected: data.FilterType == "transfer"}) { Transfer }
+						}
+					}
 					</div>
 					<div class="flex-1 min-w-[150px]">
-						<label class="block text-sm font-medium text-gray-700 mb-1">Status</label>
-						<select name="status" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500">
-							<option value="">All Statuses</option>
-							<option value="pending" selected?={ data.FilterStatus == "pending" }>Pending</option>
-							<option value="approved" selected?={ data.FilterStatus == "approved" }>Approved</option>
-							<option value="rejected" selected?={ data.FilterStatus == "rejected" }>Rejected</option>
-						</select>
+						@label.Label() { Status }
+						@selectbox.SelectBox() {
+						@selectbox.Trigger(selectbox.TriggerProps{Name: "status"}) {
+							@selectbox.Value(selectbox.ValueProps{Placeholder: "All Statuses"})
+						}
+						@selectbox.Content(selectbox.ContentProps{NoSearch: true}) {
+							@selectbox.Item(selectbox.ItemProps{Value: "pending", Selected: data.FilterStatus == "pending"}) { Pending }
+							@selectbox.Item(selectbox.ItemProps{Value: "approved", Selected: data.FilterStatus == "approved"}) { Approved }
+							@selectbox.Item(selectbox.ItemProps{Value: "rejected", Selected: data.FilterStatus == "rejected"}) { Rejected }
+						}
+					}
 					</div>
 					<div class="flex-1 min-w-[150px]">
-						<label class="block text-sm font-medium text-gray-700 mb-1">From Date</label>
-						<input type="date" name="from" value={ data.FilterFrom } class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"/>
+						@label.Label() { From Date }
+						@datepicker.DatePicker(datepicker.Props{Name: "from", Value: data.FilterFromDate, Placeholder: "From date"})
 					</div>
 					<div class="flex-1 min-w-[150px]">
-						<label class="block text-sm font-medium text-gray-700 mb-1">To Date</label>
-						<input type="date" name="to" value={ data.FilterTo } class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"/>
+						@label.Label() { To Date }
+						@datepicker.DatePicker(datepicker.Props{Name: "to", Value: data.FilterToDate, Placeholder: "To date"})
 					</div>
 					<div class="flex gap-2">
 						@button.Button(button.Props{Type: "submit", Variant: button.VariantOutline}) {
@@ -140,26 +156,30 @@ templ TransactionsPage(data TransactionsData) {
 									}
 									@table.Cell() {
 										<div class="flex gap-2">
-											@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("view-txn-%s", txn.ID.Hex())}) {
+											@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("view-txn-%s", fmt.Sprintf("%d", txn.ID))}) {
 												@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) {
 													View
 												}
 											}
-											@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-txn-%s", txn.ID.Hex())}) {
-												@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) {
-													Edit
+											if data.CanUpdate {
+												@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("edit-txn-%s", fmt.Sprintf("%d", txn.ID))}) {
+													@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm}) {
+														Edit
+													}
 												}
 											}
-											@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-txn-%s", txn.ID.Hex())}) {
-												@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm, Class: "text-red-600 hover:text-red-700"}) {
-													Delete
+											if data.CanDelete {
+												@dialog.Trigger(dialog.TriggerProps{For: fmt.Sprintf("delete-txn-%s", fmt.Sprintf("%d", txn.ID))}) {
+													@button.Button(button.Props{Variant: button.VariantGhost, Size: button.SizeSm, Class: "text-red-600 hover:text-red-700"}) {
+														Delete
+													}
 												}
 											}
 										</div>
 									}
 								}
 								<!-- View Dialog -->
-								@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("view-txn-%s", txn.ID.Hex())}) {
+								@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("view-txn-%s", fmt.Sprintf("%d", txn.ID))}) {
 									@dialog.Content(dialog.ContentProps{Class: "max-w-md"}) {
 										@dialog.Header() {
 											@dialog.Title() { Transaction Details }
@@ -198,14 +218,14 @@ templ TransactionsPage(data TransactionsData) {
 									}
 								}
 								<!-- Edit Dialog -->
-								@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("edit-txn-%s", txn.ID.Hex())}) {
+								@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("edit-txn-%s", fmt.Sprintf("%d", txn.ID))}) {
 									@dialog.Content(dialog.ContentProps{Class: "max-w-md"}) {
 										@dialog.Header() {
 											@dialog.Title() { Edit Transaction }
 										}
-										<form action={ templ.SafeURL(fmt.Sprintf("/api/transactions/%s", txn.ID.Hex())) } method="POST" class="space-y-4">
+										<form hx-post={ fmt.Sprintf("/api/transactions/%d", txn.ID) } hx-target="#toast-container" hx-swap="innerHTML" class="space-y-4">
 											<div>
-												<label class="block text-sm font-medium text-gray-700 mb-1">Description</label>
+												@label.Label() { Description }
 												@input.Input(input.Props{
 													Name:  "description",
 													Type:  input.TypeText,
@@ -213,7 +233,7 @@ templ TransactionsPage(data TransactionsData) {
 												})
 											</div>
 											<div>
-												<label class="block text-sm font-medium text-gray-700 mb-1">Amount</label>
+												@label.Label() { Amount }
 												@input.Input(input.Props{
 													Name:  "amount",
 													Type:  input.TypeNumber,
@@ -222,8 +242,8 @@ templ TransactionsPage(data TransactionsData) {
 												})
 											</div>
 											<div>
-												<label class="block text-sm font-medium text-gray-700 mb-1">Transaction Date</label>
-												<input type="date" name="transaction_date" value={ txn.TransactionDate.Format("2006-01-02") } class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"/>
+												@label.Label() { Transaction Date }
+												@datepicker.DatePicker(datepicker.Props{Name: "transaction_date", Value: txn.TransactionDate})
 											</div>
 											@dialog.Footer() {
 												@dialog.Close() {
@@ -235,7 +255,7 @@ templ TransactionsPage(data TransactionsData) {
 									}
 								}
 								<!-- Delete Dialog -->
-								@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("delete-txn-%s", txn.ID.Hex())}) {
+								@dialog.Dialog(dialog.Props{ID: fmt.Sprintf("delete-txn-%s", fmt.Sprintf("%d", txn.ID))}) {
 									@dialog.Content(dialog.ContentProps{Class: "max-w-md"}) {
 										@dialog.Header() {
 											@dialog.Title() { Delete Transaction }
@@ -243,7 +263,7 @@ templ TransactionsPage(data TransactionsData) {
 												Are you sure you want to delete this transaction? This action cannot be undone.
 											}
 										}
-										<form action={ templ.SafeURL(fmt.Sprintf("/api/transactions/%s/delete", txn.ID.Hex())) } method="POST">
+										<form hx-post={ fmt.Sprintf("/api/transactions/%d/delete", txn.ID) } hx-target="#toast-container" hx-swap="innerHTML">
 											@dialog.Footer() {
 												@dialog.Close() {
 													@button.Button(button.Props{Variant: button.VariantOutline}) { Cancel }
@@ -307,9 +327,9 @@ templ TransactionsPage(data TransactionsData) {
 					Record a new income, expense, or transfer
 				}
 			}
-			<form action="/api/transactions" method="POST" class="space-y-4">
+			<form hx-post="/api/transactions" hx-target="#toast-container" hx-swap="innerHTML" class="space-y-4">
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Type</label>
+					@label.Label() { Type }
 					<select name="type" id="txn-type" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm" required onchange="updateAccountFields()">
 						<option value="income">Income (Money In)</option>
 						<option value="expense">Expense (Money Out)</option>
@@ -317,7 +337,7 @@ templ TransactionsPage(data TransactionsData) {
 					</select>
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Amount</label>
+					@label.Label() { Amount }
 					@input.Input(input.Props{
 						Name:        "amount",
 						Type:        input.TypeNumber,
@@ -327,35 +347,47 @@ templ TransactionsPage(data TransactionsData) {
 				</div>
 				<!-- From Account -->
 				<div id="from-account-field">
-					<label class="block text-sm font-medium text-gray-700 mb-1">From Account</label>
-					<select name="from_account_id" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm">
-						<option value="">Select account</option>
+					@label.Label() { From Account }
+					@selectbox.SelectBox() {
+					@selectbox.Trigger(selectbox.TriggerProps{Name: "from_account_id"}) {
+						@selectbox.Value(selectbox.ValueProps{Placeholder: "Select account"})
+					}
+					@selectbox.Content() {
 						for _, acc := range data.Accounts {
-							<option value={ acc.ID.Hex() }>{ acc.Name } ({ acc.Currency })</option>
+							@selectbox.Item(selectbox.ItemProps{Value: fmt.Sprintf("%d", acc.ID)}) { { acc.Name } }
 						}
-					</select>
+					}
+				}
 				</div>
 				<!-- To Account -->
 				<div id="to-account-field">
-					<label class="block text-sm font-medium text-gray-700 mb-1">To Account</label>
-					<select name="to_account_id" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm">
-						<option value="">Select account</option>
+					@label.Label() { To Account }
+					@selectbox.SelectBox() {
+					@selectbox.Trigger(selectbox.TriggerProps{Name: "to_account_id"}) {
+						@selectbox.Value(selectbox.ValueProps{Placeholder: "Select account"})
+					}
+					@selectbox.Content() {
 						for _, acc := range data.Accounts {
-							<option value={ acc.ID.Hex() }>{ acc.Name } ({ acc.Currency })</option>
+							@selectbox.Item(selectbox.ItemProps{Value: fmt.Sprintf("%d", acc.ID)}) { { acc.Name } }
 						}
-					</select>
+					}
+				}
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Category</label>
-					<select name="category_id" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm">
-						<option value="">Select category</option>
+					@label.Label() { Category }
+					@selectbox.SelectBox() {
+					@selectbox.Trigger(selectbox.TriggerProps{Name: "category_id"}) {
+						@selectbox.Value(selectbox.ValueProps{Placeholder: "Select category"})
+					}
+					@selectbox.Content() {
 						for _, cat := range data.Categories {
-							<option value={ cat.ID.Hex() }>{ cat.Name }</option>
+							@selectbox.Item(selectbox.ItemProps{Value: fmt.Sprintf("%d", cat.ID)}) { { cat.Name } }
 						}
-					</select>
+					}
+				}
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Description</label>
+					@label.Label() { Description }
 					@input.Input(input.Props{
 						Name:        "description",
 						Type:        input.TypeText,
@@ -363,8 +395,8 @@ templ TransactionsPage(data TransactionsData) {
 					})
 				</div>
 				<div>
-					<label class="block text-sm font-medium text-gray-700 mb-1">Date</label>
-					<input type="date" name="transaction_date" class="w-full rounded-md border border-gray-300 py-2 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"/>
+					@label.Label() { Date }
+					@datepicker.DatePicker(datepicker.Props{Name: "transaction_date", Placeholder: "Select date"})
 				</div>
 				@dialog.Footer() {
 					@dialog.Close() {
@@ -398,6 +430,21 @@ templ TransactionsPage(data TransactionsData) {
 			}
 		}
 		document.addEventListener('DOMContentLoaded', updateAccountFields);
+
+		// Handle closeDialogAndRefresh event for HTMX
+		document.body.addEventListener('closeDialogAndRefresh', function() {
+			if (window.tui && window.tui.dialog) {
+				document.querySelectorAll('[data-tui-dialog-content][data-tui-dialog-open="true"]').forEach(function(dialog) {
+					var instanceId = dialog.getAttribute('data-dialog-instance');
+					if (instanceId) {
+						window.tui.dialog.close(instanceId);
+					}
+				});
+			}
+			setTimeout(function() {
+				window.location.reload();
+			}, 1000);
+		});
 	</script>
 }
 

@@ -10,10 +10,8 @@
 # Go build artifacts
 /tmp/
 /bin/
+/main
 *.log
-tmp/
-
-# Air hot-reload
 tmp/
 
 # Go workspace file
@@ -45,8 +43,17 @@ node_modules/
 .DS_Store
 
 # Generated CSS (regenerated from input.css)
-# static/output.css
+static/output.css
 
 # Third-party JavaScript libraries (downloaded separately)
 # static/htmx.min.js
 static/alpine.min.js
+
+# SQLite database files
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Generated reports
+static/reports/

@@ -1,106 +1,147 @@
 package handler
 
 import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
 	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/minhtranin/ct/internal/authz"
 	"github.com/minhtranin/ct/internal/models"
-	"go.mongodb.org/mongo-driver/bson"
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // logAudit creates an audit log entry
-func logAudit(c *fiber.Ctx, action models.AuditAction, entity models.AuditEntity, entityID primitive.ObjectID, user *models.User, changes map[string]interface{}) {
-	db := GetDB()
-	auditCollection := db.Database("ct").Collection("audit_logs")
+func logAudit(c *fiber.Ctx, action models.AuditAction, entity models.AuditEntity, entityID int64, user *models.User, changes map[string]interface{}) {
+	database := GetDB()
+
+	var changesJSON string
+	if changes != nil {
+		if b, err := json.Marshal(changes); err == nil {
+			changesJSON = string(b)
+		}
+	}
 
 	log := models.NewAuditLog(action, entity, entityID, user.ID, user.CompanyID, user.Name, user.Email)
 	log.WithIPAddress(c.IP())
 	log.WithUserAgent(c.Get("User-Agent"))
-	if changes != nil {
-		log.WithChanges(changes)
+	if changesJSON != "" {
+		log.WithChanges(changesJSON)
 	}
 
-	auditCollection.InsertOne(c.Context(), log)
+	database.Exec(`
+		INSERT INTO audit_logs (action, entity, entity_id, user_id, user_name, user_email, company_id, changes, ip_address, user_agent, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, log.Action, log.Entity, log.EntityID, log.UserID, log.UserName, log.UserEmail, log.CompanyID, log.Changes, log.IPAddress, log.UserAgent, log.CreatedAt)
+}
+
+// getUserFromSession fetches the user from the session
+func getUserFromSession(c *fiber.Ctx) (*models.User, error) {
+	userID, err := GetSession(c)
+	if err != nil {
+		return nil, err
+	}
+
+	database := GetDB()
+	var user models.User
+	var emailVerified int
+	var verifyExpiresAt, lastEmailSentAt, resetExpiresAt, lastLoginAt sql.NullTime
+
+	err = database.QueryRow(`
+		SELECT id, email, password_hash, name, role, COALESCE(company_id, 0), COALESCE(avatar_file_id, 0),
+			   email_verified, verify_token, verify_expires_at, last_email_sent_at,
+			   reset_token, reset_expires_at, last_login_at, created_at, updated_at
+		FROM users WHERE id = ?
+	`, userID).Scan(
+		&user.ID, &user.Email, &user.PasswordHash, &user.Name, &user.Role, &user.CompanyID, &user.AvatarFileID,
+		&emailVerified, &user.VerifyToken, &verifyExpiresAt, &lastEmailSentAt,
+		&user.ResetToken, &resetExpiresAt, &lastLoginAt, &user.CreatedAt, &user.UpdatedAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	user.EmailVerified = emailVerified == 1
+	if verifyExpiresAt.Valid {
+		user.VerifyExpiresAt = verifyExpiresAt.Time
+	}
+	if lastEmailSentAt.Valid {
+		user.LastEmailSentAt = lastEmailSentAt.Time
+	}
+	if resetExpiresAt.Valid {
+		user.ResetExpiresAt = resetExpiresAt.Time
+	}
+	if lastLoginAt.Valid {
+		user.LastLoginAt = lastLoginAt.Time
+	}
+
+	return &user, nil
 }
 
 // CreateAccount handles POST /api/accounts
 func CreateAccount(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Unauthorized")
+		}
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
-	}
-
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
-	if err != nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "User not found"})
 	}
 
 	// Parse form data
 	name := c.FormValue("name")
 	accountType := c.FormValue("type")
-	currency := c.FormValue("currency")
 	accountNumber := c.FormValue("account_number")
 	description := c.FormValue("description")
 
-	if name == "" || accountType == "" || currency == "" {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Name, type, and currency are required"})
+	if name == "" || accountType == "" {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Validation Error", "Name and type are required")
+		}
+		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Name and type are required"})
 	}
 
-	// Create account
+	// Create account (currency is always VND)
+	// Use COALESCE to handle NULL company_id - default to 1 for single-company app
 	now := time.Now()
-	account := models.Account{
-		ID:            primitive.NewObjectID(),
-		Name:          name,
-		Type:          models.AccountType(accountType),
-		Currency:      currency,
-		AccountNumber: accountNumber,
-		Description:   description,
-		Balance:       0,
-		CompanyID:     user.CompanyID,
-		IsActive:      true,
-		CreatedAt:     now,
-		UpdatedAt:     now,
+	database := GetDB()
+	companyID := user.CompanyID
+	if companyID == 0 {
+		companyID = 1 // Default company for single-company app
 	}
 
-	accountsCollection := db.Database("ct").Collection("accounts")
-	_, err = accountsCollection.InsertOne(c.Context(), account)
+	result, err := database.Exec(`
+		INSERT INTO accounts (name, type, currency, account_number, description, balance, company_id, is_active, created_at, updated_at)
+		VALUES (?, ?, 'VND', ?, ?, 0, ?, 1, ?, ?)
+	`, name, accountType, accountNumber, description, companyID, now, now)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Failed to create account")
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to create account"})
 	}
 
+	accountID, _ := result.LastInsertId()
+
 	// Audit log
-	logAudit(c, models.AuditActionCreate, models.AuditEntityAccount, account.ID, &user, map[string]interface{}{
-		"name":     name,
-		"type":     accountType,
-		"currency": currency,
+	logAudit(c, models.AuditActionCreate, models.AuditEntityAccount, accountID, user, map[string]interface{}{
+		"name": name,
+		"type": accountType,
 	})
 
-	// Redirect back to accounts page with success toast
-	return c.Redirect("/accounts?success=Account+created")
+	// Return toast for HTMX or redirect for regular requests
+	return RespondWithToastOrRedirect(c, "/accounts", true, "Success", "Account created successfully")
 }
 
 // CreateCategory handles POST /api/categories
 func CreateCategory(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Unauthorized")
+		}
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
-	}
-
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
-	if err != nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "User not found"})
 	}
 
 	// Parse form data
@@ -109,6 +150,9 @@ func CreateCategory(c *fiber.Ctx) error {
 	color := c.FormValue("color")
 
 	if name == "" || categoryType == "" {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Validation Error", "Name and type are required")
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Name and type are required"})
 	}
 
@@ -118,49 +162,40 @@ func CreateCategory(c *fiber.Ctx) error {
 
 	// Create category
 	now := time.Now()
-	category := models.Category{
-		ID:        primitive.NewObjectID(),
-		Name:      name,
-		Type:      models.CategoryType(categoryType),
-		Color:     color,
-		CompanyID: user.CompanyID,
-		IsActive:  true,
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
+	database := GetDB()
 
-	categoriesCollection := db.Database("ct").Collection("categories")
-	_, err = categoriesCollection.InsertOne(c.Context(), category)
+	result, err := database.Exec(`
+		INSERT INTO categories (name, type, color, company_id, is_active, created_at, updated_at)
+		VALUES (?, ?, ?, ?, 1, ?, ?)
+	`, name, categoryType, color, user.CompanyID, now, now)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Failed to create category")
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to create category"})
 	}
 
+	categoryID, _ := result.LastInsertId()
+
 	// Audit log
-	logAudit(c, models.AuditActionCreate, models.AuditEntityCategory, category.ID, &user, map[string]interface{}{
+	logAudit(c, models.AuditActionCreate, models.AuditEntityCategory, categoryID, user, map[string]interface{}{
 		"name":  name,
 		"type":  categoryType,
 		"color": color,
 	})
 
-	// Redirect back to categories page with success toast
-	return c.Redirect("/categories?success=Category+created")
+	// Return toast for HTMX or redirect for regular requests
+	return RespondWithToastOrRedirect(c, "/categories", true, "Success", "Category created successfully")
 }
 
 // CreateBudget handles POST /api/budgets
 func CreateBudget(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Unauthorized")
+		}
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
-	}
-
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
-	if err != nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "User not found"})
 	}
 
 	// Parse form data
@@ -170,17 +205,26 @@ func CreateBudget(c *fiber.Ctx) error {
 	period := c.FormValue("period")
 
 	if name == "" || categoryID == "" || amountStr == "" || period == "" {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Validation Error", "All fields are required")
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "All fields are required"})
 	}
 
-	catObjID, err := primitive.ObjectIDFromHex(categoryID)
+	catID, err := strconv.ParseInt(categoryID, 10, 64)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Validation Error", "Invalid category ID")
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid category ID"})
 	}
 
 	var amount float64
 	_, err = parseFloat(amountStr, &amount)
 	if err != nil || amount <= 0 {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Validation Error", "Invalid amount")
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid amount"})
 	}
 
@@ -189,55 +233,40 @@ func CreateBudget(c *fiber.Ctx) error {
 	startDate, endDate := models.GetBudgetPeriodDates(models.BudgetPeriod(period), now)
 
 	// Create budget
-	budget := models.Budget{
-		ID:         primitive.NewObjectID(),
-		Name:       name,
-		CategoryID: catObjID,
-		Amount:     amount,
-		Spent:      0,
-		Currency:   "USD",
-		Period:     models.BudgetPeriod(period),
-		StartDate:  startDate,
-		EndDate:    endDate,
-		CompanyID:  user.CompanyID,
-		IsActive:   true,
-		CreatedAt:  now,
-		UpdatedAt:  now,
-	}
-
-	budgetsCollection := db.Database("ct").Collection("budgets")
-	_, err = budgetsCollection.InsertOne(c.Context(), budget)
+	database := GetDB()
+	result, err := database.Exec(`
+		INSERT INTO budgets (name, category_id, amount, spent, currency, period, start_date, end_date, company_id, is_active, created_at, updated_at)
+		VALUES (?, ?, ?, 0, 'VND', ?, ?, ?, ?, 1, ?, ?)
+	`, name, catID, amount, period, startDate, endDate, user.CompanyID, now, now)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Failed to create budget")
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to create budget"})
 	}
 
+	budgetID, _ := result.LastInsertId()
+
 	// Audit log
-	logAudit(c, models.AuditActionCreate, models.AuditEntityBudget, budget.ID, &user, map[string]interface{}{
+	logAudit(c, models.AuditActionCreate, models.AuditEntityBudget, budgetID, user, map[string]interface{}{
 		"name":        name,
 		"category_id": categoryID,
 		"amount":      amount,
 		"period":      period,
 	})
 
-	// Redirect back to budgets page with success toast
-	return c.Redirect("/budgets?success=Budget+created")
+	// Return toast for HTMX or redirect for regular requests
+	return RespondWithToastOrRedirect(c, "/budgets", true, "Success", "Budget created successfully")
 }
 
 // CreateTransaction handles POST /api/transactions
 func CreateTransaction(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Unauthorized")
+		}
 		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
-	}
-
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
-	if err != nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "User not found"})
 	}
 
 	// Parse form data
@@ -249,61 +278,72 @@ func CreateTransaction(c *fiber.Ctx) error {
 	categoryID := c.FormValue("category_id")
 
 	if txnType == "" || amountStr == "" {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Validation Error", "Type and amount are required")
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Type and amount are required"})
 	}
 
 	var amount float64
 	_, err = parseFloat(amountStr, &amount)
 	if err != nil || amount <= 0 {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Validation Error", "Invalid amount")
+		}
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "Invalid amount"})
+	}
+
+	// Parse optional IDs
+	var fromAccID, toAccID, catID sql.NullInt64
+	if fromAccountID != "" {
+		if id, err := strconv.ParseInt(fromAccountID, 10, 64); err == nil {
+			fromAccID = sql.NullInt64{Int64: id, Valid: true}
+		}
+	}
+	if toAccountID != "" {
+		if id, err := strconv.ParseInt(toAccountID, 10, 64); err == nil {
+			toAccID = sql.NullInt64{Int64: id, Valid: true}
+		}
+	}
+	if categoryID != "" {
+		if id, err := strconv.ParseInt(categoryID, 10, 64); err == nil {
+			catID = sql.NullInt64{Int64: id, Valid: true}
+		}
 	}
 
 	// Create transaction
 	now := time.Now()
-	txn := models.Transaction{
-		ID:              primitive.NewObjectID(),
-		Type:            models.TransactionType(txnType),
-		Amount:          amount,
-		Currency:        "USD",
-		Description:     description,
-		Status:          models.TransactionStatusPending,
-		CreatedByID:     user.ID,
-		CreatedByName:   user.Name,
-		CompanyID:       user.CompanyID,
-		TransactionDate: now,
-		CreatedAt:       now,
-		UpdatedAt:       now,
-	}
+	database := GetDB()
 
-	// Set account IDs based on type
-	if fromAccountID != "" {
-		fromID, _ := primitive.ObjectIDFromHex(fromAccountID)
-		txn.FromAccountID = fromID
-	}
-	if toAccountID != "" {
-		toID, _ := primitive.ObjectIDFromHex(toAccountID)
-		txn.ToAccountID = toID
-	}
-	if categoryID != "" {
-		catID, _ := primitive.ObjectIDFromHex(categoryID)
-		txn.CategoryID = catID
-	}
-
-	transactionsCollection := db.Database("ct").Collection("transactions")
-	_, err = transactionsCollection.InsertOne(c.Context(), txn)
+	result, err := database.Exec(`
+		INSERT INTO transactions (type, amount, currency, description, from_account_id, to_account_id, category_id, 
+			status, created_by_id, created_by_name, company_id, transaction_date, created_at, updated_at)
+		VALUES (?, ?, 'VND', ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+	`, txnType, amount, description, fromAccID, toAccID, catID, user.ID, user.Name, user.CompanyID, now, now, now)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Failed to create transaction")
+		}
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to create transaction"})
 	}
 
+	txnID, _ := result.LastInsertId()
+
 	// Audit log
-	logAudit(c, models.AuditActionCreate, models.AuditEntityTransaction, txn.ID, &user, map[string]interface{}{
+	logAudit(c, models.AuditActionCreate, models.AuditEntityTransaction, txnID, user, map[string]interface{}{
 		"type":        txnType,
 		"amount":      amount,
 		"description": description,
 	})
 
-	// Redirect back to transactions page with success toast
-	return c.Redirect("/transactions?success=Transaction+created")
+	// Send notification to managers/approvers about new transaction
+	if svc := GetNotificationService(); svc != nil {
+		link := fmt.Sprintf("/transactions?id=%d", txnID)
+		svc.NotifyTransactionCreated(user.CompanyID, user.Name, txnType, amount, link)
+	}
+
+	// Return toast for HTMX or redirect for regular requests
+	return RespondWithToastOrRedirect(c, "/transactions", true, "Success", "Transaction created successfully")
 }
 
 // Helper function to parse float
@@ -318,444 +358,448 @@ func parseFloat(s string, f *float64) (bool, error) {
 
 // ApproveTransaction handles POST /api/transactions/:id/approve
 func ApproveTransaction(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Please sign in to continue")
+		}
 		return c.Redirect("/signin")
 	}
 
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
+	txnID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Redirect("/approvals?error=User+not+found")
+		return RespondWithToastOrRedirect(c, "/approvals", false, "Error", "Invalid transaction ID")
 	}
 
-	txnID, err := primitive.ObjectIDFromHex(c.Params("id"))
-	if err != nil {
-		return c.Redirect("/approvals?error=Invalid+transaction+ID")
-	}
+	database := GetDB()
 
 	// Get transaction
 	var txn models.Transaction
-	txnCollection := db.Database("ct").Collection("transactions")
-	err = txnCollection.FindOne(c.Context(), bson.M{"_id": txnID}).Decode(&txn)
+	var fromAccID, toAccID, catID, approvedByID sql.NullInt64
+	var approvedAt sql.NullTime
+
+	err = database.QueryRow(`
+		SELECT id, type, amount, currency, description, from_account_id, to_account_id, category_id,
+			   status, created_by_id, created_by_name, approved_by_id, rejection_reason, company_id,
+			   transaction_date, approved_at, created_at, updated_at
+		FROM transactions WHERE id = ?
+	`, txnID).Scan(
+		&txn.ID, &txn.Type, &txn.Amount, &txn.Currency, &txn.Description, &fromAccID, &toAccID, &catID,
+		&txn.Status, &txn.CreatedByID, &txn.CreatedByName, &approvedByID, &txn.RejectionReason, &txn.CompanyID,
+		&txn.TransactionDate, &approvedAt, &txn.CreatedAt, &txn.UpdatedAt,
+	)
 	if err != nil {
-		return c.Redirect("/approvals?error=Transaction+not+found")
+		return RespondWithToastOrRedirect(c, "/approvals", false, "Error", "Transaction not found")
+	}
+
+	if fromAccID.Valid {
+		txn.FromAccountID = fromAccID.Int64
+	}
+	if toAccID.Valid {
+		txn.ToAccountID = toAccID.Int64
+	}
+	if catID.Valid {
+		txn.CategoryID = catID.Int64
 	}
 
 	// Update status
 	now := time.Now()
-	_, err = txnCollection.UpdateOne(c.Context(), bson.M{"_id": txnID}, bson.M{
-		"$set": bson.M{
-			"status":      models.TransactionStatusApproved,
-			"approved_by": user.ID,
-			"approved_at": now,
-			"updated_at":  now,
-		},
-	})
+	_, err = database.Exec(`
+		UPDATE transactions 
+		SET status = ?, approved_by_id = ?, approved_at = ?, updated_at = ?
+		WHERE id = ?
+	`, models.TransactionStatusApproved, user.ID, now, now, txnID)
 	if err != nil {
-		return c.Redirect("/approvals?error=Failed+to+approve")
+		return RespondWithToastOrRedirect(c, "/approvals", false, "Error", "Failed to approve transaction")
 	}
 
 	// Update account balances
 	updateAccountBalance(c, &txn)
 
 	// Update budget spent if this is an expense with a category
-	if txn.Type == models.TransactionTypeExpense && !txn.CategoryID.IsZero() {
+	if txn.Type == models.TransactionTypeExpense && txn.CategoryID != 0 {
 		updateBudgetSpent(c, txn.CategoryID, txn.Amount)
 	}
 
 	// Audit log
-	logAudit(c, models.AuditActionApprove, models.AuditEntityTransaction, txnID, &user, map[string]interface{}{
+	logAudit(c, models.AuditActionApprove, models.AuditEntityTransaction, txnID, user, map[string]interface{}{
 		"amount": txn.Amount,
 		"type":   string(txn.Type),
 	})
 
-	return c.Redirect("/approvals?success=Transaction+approved")
+	// Send notification to transaction creator about approval
+	if svc := GetNotificationService(); svc != nil {
+		// Get creator's role for notification policy check
+		var creatorRole string
+		database.QueryRow(`SELECT role FROM users WHERE id = ?`, txn.CreatedByID).Scan(&creatorRole)
+
+		link := fmt.Sprintf("/transactions?id=%d", txnID)
+		svc.NotifyTransactionApproved(txn.CreatedByID, txn.CompanyID, creatorRole, user.Name, string(txn.Type), txn.Amount, link)
+	}
+
+	return RespondWithToastOrRedirect(c, "/approvals", true, "Success", "Transaction approved")
 }
 
 // RejectTransaction handles POST /api/transactions/:id/reject
 func RejectTransaction(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Please sign in to continue")
+		}
 		return c.Redirect("/signin")
 	}
 
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
+	txnID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Redirect("/approvals?error=User+not+found")
-	}
-
-	txnID, err := primitive.ObjectIDFromHex(c.Params("id"))
-	if err != nil {
-		return c.Redirect("/approvals?error=Invalid+transaction+ID")
+		return RespondWithToastOrRedirect(c, "/approvals", false, "Error", "Invalid transaction ID")
 	}
 
 	reason := c.FormValue("reason")
 
-	// Get transaction
+	database := GetDB()
+
+	// Get transaction details for audit log and notification
 	var txn models.Transaction
-	txnCollection := db.Database("ct").Collection("transactions")
-	err = txnCollection.FindOne(c.Context(), bson.M{"_id": txnID}).Decode(&txn)
+	err = database.QueryRow(`
+		SELECT id, type, amount, created_by_id, company_id 
+		FROM transactions WHERE id = ?
+	`, txnID).Scan(&txn.ID, &txn.Type, &txn.Amount, &txn.CreatedByID, &txn.CompanyID)
 	if err != nil {
-		return c.Redirect("/approvals?error=Transaction+not+found")
+		return RespondWithToastOrRedirect(c, "/approvals", false, "Error", "Transaction not found")
 	}
 
 	// Update status
 	now := time.Now()
-	_, err = txnCollection.UpdateOne(c.Context(), bson.M{"_id": txnID}, bson.M{
-		"$set": bson.M{
-			"status":           models.TransactionStatusRejected,
-			"rejection_reason": reason,
-			"approved_by":      user.ID,
-			"approved_at":      now,
-			"updated_at":       now,
-		},
-	})
+	_, err = database.Exec(`
+		UPDATE transactions 
+		SET status = ?, rejection_reason = ?, approved_by_id = ?, approved_at = ?, updated_at = ?
+		WHERE id = ?
+	`, models.TransactionStatusRejected, reason, user.ID, now, now, txnID)
 	if err != nil {
-		return c.Redirect("/approvals?error=Failed+to+reject")
+		return RespondWithToastOrRedirect(c, "/approvals", false, "Error", "Failed to reject transaction")
 	}
 
 	// Audit log
-	logAudit(c, models.AuditActionReject, models.AuditEntityTransaction, txnID, &user, map[string]interface{}{
+	logAudit(c, models.AuditActionReject, models.AuditEntityTransaction, txnID, user, map[string]interface{}{
 		"amount": txn.Amount,
 		"reason": reason,
 	})
 
-	return c.Redirect("/approvals?success=Transaction+rejected")
+	// Send notification to transaction creator about rejection
+	if svc := GetNotificationService(); svc != nil {
+		// Get creator's role for notification policy check
+		var creatorRole string
+		database.QueryRow(`SELECT role FROM users WHERE id = ?`, txn.CreatedByID).Scan(&creatorRole)
+
+		link := fmt.Sprintf("/transactions?id=%d", txnID)
+		svc.NotifyTransactionRejected(txn.CreatedByID, txn.CompanyID, creatorRole, user.Name, string(txn.Type), txn.Amount, reason, link)
+	}
+
+	return RespondWithToastOrRedirect(c, "/approvals", true, "Success", "Transaction rejected")
 }
 
 // UpdateUserRole handles POST /api/users/:id/role
 func UpdateUserRole(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Please sign in to continue")
+		}
 		return c.Redirect("/signin")
 	}
 
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var currentUser models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&currentUser)
-	if err != nil {
-		return c.Redirect("/team?error=User+not+found")
+	// Check permission to update user roles using Casbin
+	if !authz.CanAccess(user.Role, authz.ResourceTeam, authz.ActionUpdate) {
+		return RespondWithToastOrRedirect(c, "/team", false, "Error", "Permission denied")
 	}
 
-	// Only super_admin can change roles
-	if currentUser.Role != "super_admin" {
-		return c.Redirect("/team?error=Permission+denied")
-	}
-
-	targetUserID, err := primitive.ObjectIDFromHex(c.Params("id"))
+	targetUserID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Redirect("/team?error=Invalid+user+ID")
+		return RespondWithToastOrRedirect(c, "/team", false, "Error", "Invalid user ID")
 	}
 
 	newRole := c.FormValue("role")
 	if newRole == "" {
-		return c.Redirect("/team?error=Role+is+required")
+		return RespondWithToastOrRedirect(c, "/team", false, "Error", "Role is required")
+	}
+
+	database := GetDB()
+
+	// Get old role value first
+	var oldRole string
+	var targetUserName string
+	err = database.QueryRow(`SELECT role, name FROM users WHERE id = ?`, targetUserID).Scan(&oldRole, &targetUserName)
+	if err != nil {
+		return RespondWithToastOrRedirect(c, "/team", false, "Error", "User not found")
 	}
 
 	// Update role
-	_, err = usersCollection.UpdateOne(c.Context(), bson.M{"_id": targetUserID}, bson.M{
-		"$set": bson.M{
-			"role":       newRole,
-			"updated_at": time.Now(),
-		},
-	})
+	_, err = database.Exec(`
+		UPDATE users SET role = ?, updated_at = ? WHERE id = ?
+	`, newRole, time.Now(), targetUserID)
 	if err != nil {
-		return c.Redirect("/team?error=Failed+to+update+role")
+		return RespondWithToastOrRedirect(c, "/team", false, "Error", "Failed to update role")
 	}
 
-	// Audit log
-	logAudit(c, models.AuditActionUpdate, models.AuditEntityUser, targetUserID, &currentUser, map[string]interface{}{
-		"new_role": newRole,
+	// Audit log with old and new values
+	logAudit(c, models.AuditActionUpdate, models.AuditEntityUser, targetUserID, user, map[string]interface{}{
+		"field":     "role",
+		"old_value": oldRole,
+		"new_value": newRole,
+		"user_name": targetUserName,
 	})
 
-	return c.Redirect("/team?success=Role+updated")
+	return RespondWithToastOrRedirect(c, "/team", true, "Success", "Role updated successfully")
 }
 
 // UpdateAccount handles PUT /api/accounts/:id
 func UpdateAccount(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Please sign in to continue")
+		}
 		return c.Redirect("/signin")
 	}
 
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
+	accountID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Redirect("/accounts?error=User+not+found")
-	}
-
-	accountID, err := primitive.ObjectIDFromHex(c.Params("id"))
-	if err != nil {
-		return c.Redirect("/accounts?error=Invalid+account+ID")
+		return RespondWithToastOrRedirect(c, "/accounts", false, "Error", "Invalid account ID")
 	}
 
 	name := c.FormValue("name")
 	accountType := c.FormValue("type")
-	currency := c.FormValue("currency")
 
-	accountsCollection := db.Database("ct").Collection("accounts")
-	_, err = accountsCollection.UpdateOne(c.Context(), bson.M{"_id": accountID, "company_id": user.CompanyID}, bson.M{
-		"$set": bson.M{
-			"name":       name,
-			"type":       accountType,
-			"currency":   currency,
-			"updated_at": time.Now(),
-		},
-	})
+	database := GetDB()
+
+	// Get old values for audit log
+	var oldName, oldType string
+	database.QueryRow(`SELECT name, type FROM accounts WHERE id = ? AND company_id = ?`, accountID, user.CompanyID).Scan(&oldName, &oldType)
+
+	_, err = database.Exec(`
+		UPDATE accounts SET name = ?, type = ?, updated_at = ?
+		WHERE id = ? AND company_id = ?
+	`, name, accountType, time.Now(), accountID, user.CompanyID)
 	if err != nil {
-		return c.Redirect("/accounts?error=Failed+to+update+account")
+		return RespondWithToastOrRedirect(c, "/accounts", false, "Error", "Failed to update account")
 	}
 
-	logAudit(c, models.AuditActionUpdate, models.AuditEntityAccount, accountID, &user, map[string]interface{}{
-		"name": name,
+	// Build changes list for audit log
+	var auditChanges []map[string]interface{}
+	if oldName != name {
+		auditChanges = append(auditChanges, map[string]interface{}{"field": "name", "old": oldName, "new": name})
+	}
+	if oldType != accountType {
+		auditChanges = append(auditChanges, map[string]interface{}{"field": "type", "old": oldType, "new": accountType})
+	}
+	logAudit(c, models.AuditActionUpdate, models.AuditEntityAccount, accountID, user, map[string]interface{}{
+		"changes": auditChanges,
 	})
 
-	return c.Redirect("/accounts?success=Account+updated")
+	return RespondWithToastOrRedirect(c, "/accounts", true, "Success", "Account updated successfully")
 }
 
 // DeleteAccount handles DELETE /api/accounts/:id
 func DeleteAccount(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Please sign in to continue")
+		}
 		return c.Redirect("/signin")
 	}
 
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
+	accountID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Redirect("/accounts?error=User+not+found")
+		return RespondWithToastOrRedirect(c, "/accounts", false, "Error", "Invalid account ID")
 	}
 
-	accountID, err := primitive.ObjectIDFromHex(c.Params("id"))
+	database := GetDB()
+	_, err = database.Exec(`
+		UPDATE accounts SET is_active = 0, updated_at = ?
+		WHERE id = ? AND company_id = ?
+	`, time.Now(), accountID, user.CompanyID)
 	if err != nil {
-		return c.Redirect("/accounts?error=Invalid+account+ID")
+		return RespondWithToastOrRedirect(c, "/accounts", false, "Error", "Failed to delete account")
 	}
 
-	accountsCollection := db.Database("ct").Collection("accounts")
-	_, err = accountsCollection.UpdateOne(c.Context(), bson.M{"_id": accountID, "company_id": user.CompanyID}, bson.M{
-		"$set": bson.M{
-			"is_active":  false,
-			"updated_at": time.Now(),
-		},
-	})
-	if err != nil {
-		return c.Redirect("/accounts?error=Failed+to+delete+account")
-	}
+	logAudit(c, models.AuditActionDelete, models.AuditEntityAccount, accountID, user, nil)
 
-	logAudit(c, models.AuditActionDelete, models.AuditEntityAccount, accountID, &user, nil)
-
-	return c.Redirect("/accounts?success=Account+deleted")
+	return RespondWithToastOrRedirect(c, "/accounts", true, "Success", "Account deleted successfully")
 }
 
 // UpdateCategory handles PUT /api/categories/:id
 func UpdateCategory(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Please sign in to continue")
+		}
 		return c.Redirect("/signin")
 	}
 
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
+	categoryID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Redirect("/categories?error=User+not+found")
-	}
-
-	categoryID, err := primitive.ObjectIDFromHex(c.Params("id"))
-	if err != nil {
-		return c.Redirect("/categories?error=Invalid+category+ID")
+		return RespondWithToastOrRedirect(c, "/categories", false, "Error", "Invalid category ID")
 	}
 
 	name := c.FormValue("name")
 	catType := c.FormValue("type")
 	color := c.FormValue("color")
 
-	categoriesCollection := db.Database("ct").Collection("categories")
-	_, err = categoriesCollection.UpdateOne(c.Context(), bson.M{"_id": categoryID, "company_id": user.CompanyID}, bson.M{
-		"$set": bson.M{
-			"name":       name,
-			"type":       catType,
-			"color":      color,
-			"updated_at": time.Now(),
-		},
-	})
+	database := GetDB()
+
+	// Get old values for audit log
+	var oldName, oldType, oldColor string
+	database.QueryRow(`SELECT name, type, color FROM categories WHERE id = ? AND company_id = ?`, categoryID, user.CompanyID).Scan(&oldName, &oldType, &oldColor)
+
+	_, err = database.Exec(`
+		UPDATE categories SET name = ?, type = ?, color = ?, updated_at = ?
+		WHERE id = ? AND company_id = ?
+	`, name, catType, color, time.Now(), categoryID, user.CompanyID)
 	if err != nil {
-		return c.Redirect("/categories?error=Failed+to+update+category")
+		return RespondWithToastOrRedirect(c, "/categories", false, "Error", "Failed to update category")
 	}
 
-	logAudit(c, models.AuditActionUpdate, models.AuditEntityCategory, categoryID, &user, map[string]interface{}{
-		"name": name,
+	// Build changes list for audit log
+	var auditChanges []map[string]interface{}
+	if oldName != name {
+		auditChanges = append(auditChanges, map[string]interface{}{"field": "name", "old": oldName, "new": name})
+	}
+	if oldType != catType {
+		auditChanges = append(auditChanges, map[string]interface{}{"field": "type", "old": oldType, "new": catType})
+	}
+	if oldColor != color {
+		auditChanges = append(auditChanges, map[string]interface{}{"field": "color", "old": oldColor, "new": color})
+	}
+	logAudit(c, models.AuditActionUpdate, models.AuditEntityCategory, categoryID, user, map[string]interface{}{
+		"changes": auditChanges,
 	})
 
-	return c.Redirect("/categories?success=Category+updated")
+	return RespondWithToastOrRedirect(c, "/categories", true, "Success", "Category updated successfully")
 }
 
 // DeleteCategory handles DELETE /api/categories/:id
 func DeleteCategory(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Please sign in to continue")
+		}
 		return c.Redirect("/signin")
 	}
 
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
+	categoryID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Redirect("/categories?error=User+not+found")
+		return RespondWithToastOrRedirect(c, "/categories", false, "Error", "Invalid category ID")
 	}
 
-	categoryID, err := primitive.ObjectIDFromHex(c.Params("id"))
+	database := GetDB()
+	_, err = database.Exec(`
+		UPDATE categories SET is_active = 0, updated_at = ?
+		WHERE id = ? AND company_id = ?
+	`, time.Now(), categoryID, user.CompanyID)
 	if err != nil {
-		return c.Redirect("/categories?error=Invalid+category+ID")
+		return RespondWithToastOrRedirect(c, "/categories", false, "Error", "Failed to delete category")
 	}
 
-	categoriesCollection := db.Database("ct").Collection("categories")
-	_, err = categoriesCollection.UpdateOne(c.Context(), bson.M{"_id": categoryID, "company_id": user.CompanyID}, bson.M{
-		"$set": bson.M{
-			"is_active":  false,
-			"updated_at": time.Now(),
-		},
-	})
-	if err != nil {
-		return c.Redirect("/categories?error=Failed+to+delete+category")
-	}
+	logAudit(c, models.AuditActionDelete, models.AuditEntityCategory, categoryID, user, nil)
 
-	logAudit(c, models.AuditActionDelete, models.AuditEntityCategory, categoryID, &user, nil)
-
-	return c.Redirect("/categories?success=Category+deleted")
+	return RespondWithToastOrRedirect(c, "/categories", true, "Success", "Category deleted successfully")
 }
 
 // UpdateBudget handles PUT /api/budgets/:id
 func UpdateBudget(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Please sign in to continue")
+		}
 		return c.Redirect("/signin")
 	}
 
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
+	budgetID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Redirect("/budgets?error=User+not+found")
-	}
-
-	budgetID, err := primitive.ObjectIDFromHex(c.Params("id"))
-	if err != nil {
-		return c.Redirect("/budgets?error=Invalid+budget+ID")
+		return RespondWithToastOrRedirect(c, "/budgets", false, "Error", "Invalid budget ID")
 	}
 
 	name := c.FormValue("name")
 	var amount float64
 	parseFloat(c.FormValue("amount"), &amount)
 
-	budgetsCollection := db.Database("ct").Collection("budgets")
-	_, err = budgetsCollection.UpdateOne(c.Context(), bson.M{"_id": budgetID, "company_id": user.CompanyID}, bson.M{
-		"$set": bson.M{
-			"name":       name,
-			"amount":     amount,
-			"updated_at": time.Now(),
-		},
-	})
+	database := GetDB()
+
+	// Get old values for audit log
+	var oldName string
+	var oldAmount float64
+	database.QueryRow(`SELECT name, amount FROM budgets WHERE id = ? AND company_id = ?`, budgetID, user.CompanyID).Scan(&oldName, &oldAmount)
+
+	_, err = database.Exec(`
+		UPDATE budgets SET name = ?, amount = ?, updated_at = ?
+		WHERE id = ? AND company_id = ?
+	`, name, amount, time.Now(), budgetID, user.CompanyID)
 	if err != nil {
-		return c.Redirect("/budgets?error=Failed+to+update+budget")
+		return RespondWithToastOrRedirect(c, "/budgets", false, "Error", "Failed to update budget")
 	}
 
-	logAudit(c, models.AuditActionUpdate, models.AuditEntityBudget, budgetID, &user, map[string]interface{}{
-		"name":   name,
-		"amount": amount,
+	// Build changes list for audit log
+	var auditChanges []map[string]interface{}
+	if oldName != name {
+		auditChanges = append(auditChanges, map[string]interface{}{"field": "name", "old": oldName, "new": name})
+	}
+	if oldAmount != amount {
+		auditChanges = append(auditChanges, map[string]interface{}{"field": "amount", "old": fmt.Sprintf("%.0f", oldAmount), "new": fmt.Sprintf("%.0f", amount)})
+	}
+	logAudit(c, models.AuditActionUpdate, models.AuditEntityBudget, budgetID, user, map[string]interface{}{
+		"changes": auditChanges,
 	})
 
-	return c.Redirect("/budgets?success=Budget+updated")
+	return RespondWithToastOrRedirect(c, "/budgets", true, "Success", "Budget updated successfully")
 }
 
 // DeleteBudget handles DELETE /api/budgets/:id
 func DeleteBudget(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Please sign in to continue")
+		}
 		return c.Redirect("/signin")
 	}
 
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
+	budgetID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Redirect("/budgets?error=User+not+found")
+		return RespondWithToastOrRedirect(c, "/budgets", false, "Error", "Invalid budget ID")
 	}
 
-	budgetID, err := primitive.ObjectIDFromHex(c.Params("id"))
+	database := GetDB()
+	_, err = database.Exec(`
+		UPDATE budgets SET is_active = 0, updated_at = ?
+		WHERE id = ? AND company_id = ?
+	`, time.Now(), budgetID, user.CompanyID)
 	if err != nil {
-		return c.Redirect("/budgets?error=Invalid+budget+ID")
+		return RespondWithToastOrRedirect(c, "/budgets", false, "Error", "Failed to delete budget")
 	}
 
-	budgetsCollection := db.Database("ct").Collection("budgets")
-	_, err = budgetsCollection.UpdateOne(c.Context(), bson.M{"_id": budgetID, "company_id": user.CompanyID}, bson.M{
-		"$set": bson.M{
-			"is_active":  false,
-			"updated_at": time.Now(),
-		},
-	})
-	if err != nil {
-		return c.Redirect("/budgets?error=Failed+to+delete+budget")
-	}
+	logAudit(c, models.AuditActionDelete, models.AuditEntityBudget, budgetID, user, nil)
 
-	logAudit(c, models.AuditActionDelete, models.AuditEntityBudget, budgetID, &user, nil)
-
-	return c.Redirect("/budgets?success=Budget+deleted")
+	return RespondWithToastOrRedirect(c, "/budgets", true, "Success", "Budget deleted successfully")
 }
 
 // UpdateTransaction handles PUT /api/transactions/:id
 func UpdateTransaction(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Please sign in to continue")
+		}
 		return c.Redirect("/signin")
 	}
 
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
+	txnID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Redirect("/transactions?error=User+not+found")
-	}
-
-	txnID, err := primitive.ObjectIDFromHex(c.Params("id"))
-	if err != nil {
-		return c.Redirect("/transactions?error=Invalid+transaction+ID")
+		return RespondWithToastOrRedirect(c, "/transactions", false, "Error", "Invalid transaction ID")
 	}
 
 	description := c.FormValue("description")
@@ -763,116 +807,139 @@ func UpdateTransaction(c *fiber.Ctx) error {
 	parseFloat(c.FormValue("amount"), &amount)
 
 	// Parse transaction date
-	var txnDate time.Time
+	var txnDate sql.NullTime
 	if dateStr := c.FormValue("transaction_date"); dateStr != "" {
 		if parsed, err := time.Parse("2006-01-02", dateStr); err == nil {
-			txnDate = parsed
+			txnDate = sql.NullTime{Time: parsed, Valid: true}
 		}
 	}
 
-	updateFields := bson.M{
-		"description": description,
-		"amount":      amount,
-		"updated_at":  time.Now(),
-	}
-	if !txnDate.IsZero() {
-		updateFields["transaction_date"] = txnDate
-	}
+	database := GetDB()
+	now := time.Now()
 
-	txnCollection := db.Database("ct").Collection("transactions")
-	_, err = txnCollection.UpdateOne(c.Context(), bson.M{"_id": txnID, "company_id": user.CompanyID}, bson.M{
-		"$set": updateFields,
-	})
+	// Get old values for audit log
+	var oldDescription string
+	var oldAmount float64
+	database.QueryRow(`SELECT description, amount FROM transactions WHERE id = ? AND company_id = ?`, txnID, user.CompanyID).Scan(&oldDescription, &oldAmount)
+
+	if txnDate.Valid {
+		_, err = database.Exec(`
+			UPDATE transactions SET description = ?, amount = ?, transaction_date = ?, updated_at = ?
+			WHERE id = ? AND company_id = ?
+		`, description, amount, txnDate.Time, now, txnID, user.CompanyID)
+	} else {
+		_, err = database.Exec(`
+			UPDATE transactions SET description = ?, amount = ?, updated_at = ?
+			WHERE id = ? AND company_id = ?
+		`, description, amount, now, txnID, user.CompanyID)
+	}
 	if err != nil {
-		return c.Redirect("/transactions?error=Failed+to+update+transaction")
+		return RespondWithToastOrRedirect(c, "/transactions", false, "Error", "Failed to update transaction")
 	}
 
-	logAudit(c, models.AuditActionUpdate, models.AuditEntityTransaction, txnID, &user, map[string]interface{}{
-		"description": description,
-		"amount":      amount,
+	// Build changes list for audit log
+	var auditChanges []map[string]interface{}
+	if oldDescription != description {
+		auditChanges = append(auditChanges, map[string]interface{}{"field": "description", "old": oldDescription, "new": description})
+	}
+	if oldAmount != amount {
+		auditChanges = append(auditChanges, map[string]interface{}{"field": "amount", "old": fmt.Sprintf("%.0f", oldAmount), "new": fmt.Sprintf("%.0f", amount)})
+	}
+	logAudit(c, models.AuditActionUpdate, models.AuditEntityTransaction, txnID, user, map[string]interface{}{
+		"changes": auditChanges,
 	})
 
-	return c.Redirect("/transactions?success=Transaction+updated")
+	return RespondWithToastOrRedirect(c, "/transactions", true, "Success", "Transaction updated successfully")
 }
 
 // DeleteTransaction handles DELETE /api/transactions/:id
 func DeleteTransaction(c *fiber.Ctx) error {
-	userID, err := GetSession(c)
+	user, err := getUserFromSession(c)
 	if err != nil {
+		if IsHTMXRequest(c) {
+			return ToastError(c, "Error", "Please sign in to continue")
+		}
 		return c.Redirect("/signin")
 	}
 
-	db := GetDB()
-	usersCollection := db.Database("ct").Collection("users")
-
-	var user models.User
-	objectID, _ := primitive.ObjectIDFromHex(userID)
-	err = usersCollection.FindOne(c.Context(), bson.M{"_id": objectID}).Decode(&user)
+	txnID, err := strconv.ParseInt(c.Params("id"), 10, 64)
 	if err != nil {
-		return c.Redirect("/transactions?error=User+not+found")
+		return RespondWithToastOrRedirect(c, "/transactions", false, "Error", "Invalid transaction ID")
 	}
 
-	txnID, err := primitive.ObjectIDFromHex(c.Params("id"))
+	database := GetDB()
+	_, err = database.Exec(`DELETE FROM transactions WHERE id = ? AND company_id = ?`, txnID, user.CompanyID)
 	if err != nil {
-		return c.Redirect("/transactions?error=Invalid+transaction+ID")
+		return RespondWithToastOrRedirect(c, "/transactions", false, "Error", "Failed to delete transaction")
 	}
 
-	txnCollection := db.Database("ct").Collection("transactions")
-	_, err = txnCollection.DeleteOne(c.Context(), bson.M{"_id": txnID, "company_id": user.CompanyID})
-	if err != nil {
-		return c.Redirect("/transactions?error=Failed+to+delete+transaction")
-	}
+	logAudit(c, models.AuditActionDelete, models.AuditEntityTransaction, txnID, user, nil)
 
-	logAudit(c, models.AuditActionDelete, models.AuditEntityTransaction, txnID, &user, nil)
-
-	return c.Redirect("/transactions?success=Transaction+deleted")
+	return RespondWithToastOrRedirect(c, "/transactions", true, "Success", "Transaction deleted successfully")
 }
 
 // updateAccountBalance updates account balance based on transaction
 func updateAccountBalance(c *fiber.Ctx, txn *models.Transaction) {
-	db := GetDB()
-	accountsCollection := db.Database("ct").Collection("accounts")
+	database := GetDB()
 
 	switch txn.Type {
 	case models.TransactionTypeIncome:
 		// Add to destination account
-		if !txn.ToAccountID.IsZero() {
-			accountsCollection.UpdateOne(c.Context(), bson.M{"_id": txn.ToAccountID}, bson.M{
-				"$inc": bson.M{"balance": txn.Amount},
-			})
+		if txn.ToAccountID != 0 {
+			database.Exec(`UPDATE accounts SET balance = balance + ? WHERE id = ?`, txn.Amount, txn.ToAccountID)
 		}
 	case models.TransactionTypeExpense:
 		// Subtract from source account
-		if !txn.FromAccountID.IsZero() {
-			accountsCollection.UpdateOne(c.Context(), bson.M{"_id": txn.FromAccountID}, bson.M{
-				"$inc": bson.M{"balance": -txn.Amount},
-			})
+		if txn.FromAccountID != 0 {
+			database.Exec(`UPDATE accounts SET balance = balance - ? WHERE id = ?`, txn.Amount, txn.FromAccountID)
 		}
 	case models.TransactionTypeTransfer:
 		// Subtract from source, add to destination
-		if !txn.FromAccountID.IsZero() {
-			accountsCollection.UpdateOne(c.Context(), bson.M{"_id": txn.FromAccountID}, bson.M{
-				"$inc": bson.M{"balance": -txn.Amount},
-			})
+		if txn.FromAccountID != 0 {
+			database.Exec(`UPDATE accounts SET balance = balance - ? WHERE id = ?`, txn.Amount, txn.FromAccountID)
 		}
-		if !txn.ToAccountID.IsZero() {
-			accountsCollection.UpdateOne(c.Context(), bson.M{"_id": txn.ToAccountID}, bson.M{
-				"$inc": bson.M{"balance": txn.Amount},
-			})
+		if txn.ToAccountID != 0 {
+			database.Exec(`UPDATE accounts SET balance = balance + ? WHERE id = ?`, txn.Amount, txn.ToAccountID)
 		}
 	}
 }
 
 // updateBudgetSpent updates the spent amount for budgets linked to this category
-func updateBudgetSpent(c *fiber.Ctx, categoryID primitive.ObjectID, amount float64) {
-	db := GetDB()
-	budgetsCollection := db.Database("ct").Collection("budgets")
+// and sends notifications if any budget is exceeded
+func updateBudgetSpent(c *fiber.Ctx, categoryID int64, amount float64) {
+	database := GetDB()
 
 	// Find all active budgets for this category and increment spent
-	budgetsCollection.UpdateMany(c.Context(), bson.M{
-		"category_id": categoryID,
-		"is_active":   true,
-	}, bson.M{
-		"$inc": bson.M{"spent": amount},
-	})
+	database.Exec(`
+		UPDATE budgets SET spent = spent + ?
+		WHERE category_id = ? AND is_active = 1
+	`, amount, categoryID)
+
+	// Check if any budget is now exceeded and send notifications
+	if svc := GetNotificationService(); svc != nil {
+		rows, err := database.Query(`
+			SELECT id, name, amount, spent, company_id
+			FROM budgets
+			WHERE category_id = ? AND is_active = 1 AND spent > amount
+		`, categoryID)
+		if err != nil {
+			return
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var budgetID, companyID int64
+			var budgetName string
+			var budgetAmount, spent float64
+			if err := rows.Scan(&budgetID, &budgetName, &budgetAmount, &spent, &companyID); err != nil {
+				continue
+			}
+
+			// Only notify if we just crossed the threshold (within the amount we just added)
+			if spent-amount <= budgetAmount {
+				link := fmt.Sprintf("/budgets?id=%d", budgetID)
+				svc.NotifyBudgetExceeded(companyID, budgetName, budgetAmount, spent, link)
+			}
+		}
+	}
 }

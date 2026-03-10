@@ -2,11 +2,11 @@
 package auth
 
 import (
+	"strconv"
 	"time"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/minhtranin/ct/internal/models"
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // SessionManager handles user sessions
@@ -21,7 +21,7 @@ func NewSessionManager() *SessionManager {
 func (s *SessionManager) SetSession(c *fiber.Ctx, user *models.User) error {
 	c.Cookie(&fiber.Cookie{
 		Name:     "user_id",
-		Value:    user.ID.Hex(),
+		Value:    strconv.FormatInt(user.ID, 10),
 		HTTPOnly: true,
 		Secure:   c.Protocol() == "https", // Only use HTTPS in production
 		SameSite: "lax",
@@ -30,19 +30,19 @@ func (s *SessionManager) SetSession(c *fiber.Ctx, user *models.User) error {
 	return nil
 }
 
-// GetSession retrieves the current user from session
-func (s *SessionManager) GetSession(c *fiber.Ctx) (primitive.ObjectID, error) {
-	userID := c.Cookies("user_id")
-	if userID == "" {
-		return primitive.NilObjectID, fiber.NewError(fiber.StatusUnauthorized, "Not authenticated")
+// GetSession retrieves the current user ID from session
+func (s *SessionManager) GetSession(c *fiber.Ctx) (int64, error) {
+	userIDStr := c.Cookies("user_id")
+	if userIDStr == "" {
+		return 0, fiber.NewError(fiber.StatusUnauthorized, "Not authenticated")
 	}
 
-	objectID, err := primitive.ObjectIDFromHex(userID)
+	userID, err := strconv.ParseInt(userIDStr, 10, 64)
 	if err != nil {
-		return primitive.NilObjectID, fiber.NewError(fiber.StatusUnauthorized, "Invalid session")
+		return 0, fiber.NewError(fiber.StatusUnauthorized, "Invalid session")
 	}
 
-	return objectID, nil
+	return userID, nil
 }
 
 // ClearSession removes the user session cookie

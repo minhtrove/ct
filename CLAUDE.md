@@ -65,6 +65,22 @@ This is a Go web application using **Fiber** (Express-inspired web framework) wi
 
 ## Key Patterns
 
+### HTMX Dialog + Toast + Refresh Pattern (REQUIRED for CRUD with dialogs)
+When implementing CRUD operations with dialogs, **always use** the HTMX pattern documented in `.claude/skills/htmx-dialog-toast-pattern/skill.md`:
+
+1. **Form**: Use `hx-post`, `hx-target="#toast-container"`, `hx-swap="innerHTML"`
+2. **Handler**: Return `ToastSuccessWithRefresh()` for success (sets `HX-Trigger: closeDialogAndRefresh`)
+3. **Handler**: Return `ToastError()` for errors (no trigger, dialog stays open)
+4. **Page**: Add the event listener script once per page that has dialogs
+
+```go
+// Success - closes dialog and refreshes page
+return ToastSuccessWithRefresh(c, "Success", "Item created")
+
+// Error - dialog stays open for user to fix
+return ToastError(c, "Error", "Name is required")
+```
+
 ### Template Rendering
 All handlers use the pattern:
 ```go

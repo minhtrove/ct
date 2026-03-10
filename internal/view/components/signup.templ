@@ -1,5 +1,11 @@
 package view
 
+import (
+	"github.com/minhtranin/ct/internal/view/shared/label"
+	"github.com/minhtranin/ct/internal/view/shared/input"
+	"github.com/minhtranin/ct/internal/view/shared/button"
+)
+
 templ SignUpPage(title string) {
 	<div class="min-h-screen flex">
 		<!-- Left Side: Signup Form -->
@@ -18,49 +24,37 @@ templ SignUpPage(title string) {
 
 					<form hx-post="/api/auth/signup" hx-target="#toast" class="space-y-4">
 						<div>
-							<label for="email" class="block text-sm font-medium text-gray-700 mb-1">Email</label>
-							<input
-								type="email"
-								id="email"
-								name="email"
-								required
-								autocomplete="email"
-								class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#5D5CFF] focus:border-transparent outline-none transition"
-								placeholder="you@example.com"
-							/>
+							@label.Label(label.Props{For: "email"}) { Email }
+							@input.Input(input.Props{
+								ID: "email",
+								Name: "email",
+								Type: input.TypeEmail,
+								Placeholder: "you@example.com",
+								Attributes: templ.Attributes{"required": "true", "autocomplete": "email"},
+							})
 						</div>
 						<div>
-							<label for="password" class="block text-sm font-medium text-gray-700 mb-1">Password</label>
-							<input
-								type="password"
-								id="password"
-								name="password"
-								required
-								autocomplete="new-password"
-								minlength="8"
-								class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#5D5CFF] focus:border-transparent outline-none transition"
-								placeholder="••••••••"
-							/>
+							@label.Label(label.Props{For: "password"}) { Password }
+							@input.Input(input.Props{
+								ID: "password",
+								Name: "password",
+								Type: input.TypePassword,
+								Placeholder: "••••••••",
+								Attributes: templ.Attributes{"required": "true", "autocomplete": "new-password", "minlength": "8"},
+							})
 							<p class="text-xs text-gray-500 mt-1">Minimum 8 characters</p>
 						</div>
 						<div>
-							<label for="confirm-password" class="block text-sm font-medium text-gray-700 mb-1">Confirm Password</label>
-							<input
-								type="password"
-								id="confirm-password"
-								name="confirm-password"
-								required
-								autocomplete="new-password"
-								minlength="8"
-								class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#5D5CFF] focus:border-transparent outline-none transition"
-								placeholder="••••••••"
-							/>
+							@label.Label(label.Props{For: "confirm-password"}) { Confirm Password }
+							@input.Input(input.Props{
+								ID: "confirm-password",
+								Name: "confirm-password",
+								Type: input.TypePassword,
+								Placeholder: "••••••••",
+								Attributes: templ.Attributes{"required": "true", "autocomplete": "new-password", "minlength": "8"},
+							})
 						</div>
-						<button
-							type="submit"
-							class="w-full bg-[#5D5CFF] text-white font-medium py-2.5 px-4 rounded-lg hover:bg-[#4B4BDB] transition-colors flex items-center justify-center"
-							hx-indicator="#signup-spinner"
-						>
+						@button.Button(button.Props{Type: "submit", Class: "w-full", Attributes: templ.Attributes{"hx-indicator": "#signup-spinner"}}) {
 							<span id="signup-text">Create Account</span>
 							<svg
 								id="signup-spinner"
@@ -72,7 +66,7 @@ templ SignUpPage(title string) {
 								<circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
 								<path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
 							</svg>
-						</button>
+						}
 						<div class="text-center text-sm text-gray-600">
 							Already have an account?
 							<a href="/signin" class="text-[#5D5CFF] font-semibold hover:underline">

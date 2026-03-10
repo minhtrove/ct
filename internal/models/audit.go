@@ -1,10 +1,8 @@
-// Package models defines MongoDB models for the application
+// Package models defines database models for the application
 package models
 
 import (
 	"time"
-
-	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
 // AuditAction represents the type of action performed
@@ -34,22 +32,22 @@ const (
 
 // AuditLog represents an audit trail entry
 type AuditLog struct {
-	ID        primitive.ObjectID     `json:"id" bson:"_id,omitempty"`
-	Action    AuditAction            `json:"action" bson:"action"`
-	Entity    AuditEntity            `json:"entity" bson:"entity"`
-	EntityID  primitive.ObjectID     `json:"entity_id,omitempty" bson:"entity_id,omitempty"`
-	UserID    primitive.ObjectID     `json:"user_id" bson:"user_id"`
-	UserName  string                 `json:"user_name" bson:"user_name"`
-	UserEmail string                 `json:"user_email" bson:"user_email"`
-	CompanyID primitive.ObjectID     `json:"company_id" bson:"company_id"`
-	Changes   map[string]interface{} `json:"changes,omitempty" bson:"changes,omitempty"`
-	IPAddress string                 `json:"ip_address" bson:"ip_address"`
-	UserAgent string                 `json:"user_agent" bson:"user_agent"`
-	CreatedAt time.Time              `json:"created_at" bson:"created_at"`
+	ID        int64       `json:"id"`
+	Action    AuditAction `json:"action"`
+	Entity    AuditEntity `json:"entity"`
+	EntityID  int64       `json:"entity_id,omitempty"`
+	UserID    int64       `json:"user_id"`
+	UserName  string      `json:"user_name"`
+	UserEmail string      `json:"user_email"`
+	CompanyID int64       `json:"company_id"`
+	Changes   string      `json:"changes,omitempty"` // JSON string
+	IPAddress string      `json:"ip_address"`
+	UserAgent string      `json:"user_agent"`
+	CreatedAt time.Time   `json:"created_at"`
 }
 
 // NewAuditLog creates a new audit log entry
-func NewAuditLog(action AuditAction, entity AuditEntity, entityID, userID, companyID primitive.ObjectID, userName, userEmail string) *AuditLog {
+func NewAuditLog(action AuditAction, entity AuditEntity, entityID, userID, companyID int64, userName, userEmail string) *AuditLog {
 	return &AuditLog{
 		Action:    action,
 		Entity:    entity,
@@ -63,7 +61,7 @@ func NewAuditLog(action AuditAction, entity AuditEntity, entityID, userID, compa
 }
 
 // WithChanges sets the changes field
-func (a *AuditLog) WithChanges(changes map[string]interface{}) *AuditLog {
+func (a *AuditLog) WithChanges(changes string) *AuditLog {
 	a.Changes = changes
 	return a
 }
