@@ -29,6 +29,12 @@ jobs:
       - name: Download dependencies
         run: go mod download
 
+      - name: Install templ CLI
+        run: go install github.com/a-h/templ/cmd/templ@latest
+
+      - name: Generate templ files
+        run: templ generate
+
       - name: Run tests
         run: go test -v -race -coverprofile=coverage.out ./tests/integration/...
 
